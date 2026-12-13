@@ -240,7 +240,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
   };
 
   // Download QR image helper with mobile Web Share support
-  const downloadQR = async (imgUrl: string) => {
+  const downloadQR = async (imgUrl: string): Promise<'shared' | 'downloaded' | 'cancelled' | 'error'> => {
     setIsSavingQR(true);
     const amountNum = parseSmartAmount(amountInput);
     const fileName = `VietQR_${selectedBankCode.toUpperCase()}_${accountNumber}_${amountNum}.png`;
@@ -252,14 +252,21 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
       // Mobile Safari / Chrome Web Share API (Saves directly to Camera Roll/Photos)
       const file = new File([blob], fileName, { type: 'image/png' });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          files: [file],
-          title: `VietQR ${formatCurrency(amountNum)}`,
-          text: `Mã VietQR chuyển ${formatCurrency(amountNum)} đến ${accountNumber}`
-        });
-        setSaveQRSuccess(true);
-        setTimeout(() => setSaveQRSuccess(false), 4000);
-        return true;
+        try {
+          await navigator.share({
+            files: [file],
+            title: `VietQR ${formatCurrency(amountNum)}`,
+            text: `Mã VietQR chuyển ${formatCurrency(amountNum)} đến ${accountNumber}`
+          });
+          setSaveQRSuccess(true);
+          setTimeout(() => setSaveQRSuccess(false), 4000);
+          return 'shared';
+        } catch (shareErr: any) {
+          if (shareErr?.name === 'AbortError') {
+            return 'cancelled';
+          }
+          // Fall through to standard download if share failed for another reason
+        }
       }
 
       // Standard browser download
@@ -273,10 +280,10 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
       setTimeout(() => window.URL.revokeObjectURL(blobUrl), 2000);
       setSaveQRSuccess(true);
       setTimeout(() => setSaveQRSuccess(false), 4000);
-      return true;
+      return 'downloaded';
     } catch {
       setModalError('Không thể tự tải ảnh QR. Bạn có thể nhấn giữ trực tiếp lên mã QR để lưu ảnh.');
-      return false;
+      return 'error';
     } finally {
       setIsSavingQR(false);
     }
@@ -308,7 +315,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
     }
   };
 
-  // Execute Transfer to Bank App
+  // Execute Transfer to Bank App (await QR save/share before launching bank app so iOS Share Sheet isn't cut short)
   const handleExecuteTransfer = async (
     targetPayer: 'tcb' | 'mb', 
     saveQRFirst: boolean = true,
@@ -353,18 +360,20 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
       });
     }
 
-    // Set step to success first so UI is ready when user comes back
+    // Move to step 3 immediately so manual launch & copy buttons are ready behind/after Share Sheet
     setStep('success');
 
-    // Auto save QR image if requested
+    // Wait for QR save/Share Sheet to finish before launching the banking app
     if (saveQRFirst) {
-      downloadQR(dynamicQr);
+      const saveResult = await downloadQR(dynamicQr);
+      if (saveResult === 'error') {
+        // Stay on step 3 so user can save manually or launch bank app without losing context
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 180));
     }
 
-    // Launch bank app with small delay to allow save/share dialog to mount
-    setTimeout(() => {
-      openBankApp(targetPayer, launchMode);
-    }, saveQRFirst ? 600 : 100);
+    openBankApp(targetPayer, launchMode);
   };
 
   // Reset or initialize on open
@@ -786,7 +795,9 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
 
               <div>
                 <h4 className="text-base font-semibold text-[#1d1d1f]">
-                  Đang kết nối app {selectedPayerBank === 'tcb' ? 'Techcombank' : 'MB Bank'}
+                  {isSavingQR
+                    ? 'Đang lưu ảnh QR vào máy...'
+                    : `Sẵn sàng mở ${selectedPayerBank === 'tcb' ? 'Techcombank' : 'MB Bank'}`}
                 </h4>
                 <p className="text-xs text-[#6e6e73] mt-1 max-w-xs mx-auto">
                   Số tiền cần chuyển: <strong className="text-[#1d1d1f] text-sm">{formatCurrency(parseSmartAmount(amountInput))}</strong>
