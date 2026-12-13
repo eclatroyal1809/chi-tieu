@@ -41,7 +41,7 @@ export const ApplePayModal: React.FC<ApplePayModalProps> = ({ isOpen, onClose })
           </div>
           <button 
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-[#f5f5f7] hover:bg-black/5 flex items-center justify-center text-[#86868b] transition-colors"
+            className="w-8 h-8 rounded-full bg-[#f5f5f7] hover:bg-black/5 flex items-center justify-center text-[#6e6e73] transition-colors"
           >
             <span className="material-symbols-rounded text-base">close</span>
           </button>
@@ -56,7 +56,7 @@ export const ApplePayModal: React.FC<ApplePayModalProps> = ({ isOpen, onClose })
               <span className="material-symbols-rounded text-xl">security</span>
               <p className="text-xs font-semibold">Chính sách bảo mật Apple</p>
             </div>
-            <p className="text-xs text-[#86868b] leading-relaxed">
+            <p className="text-xs text-[#6e6e73] leading-relaxed">
               Apple bảo vệ dữ liệu quẹt thẻ trong chip <strong className="text-[#1d1d1f]">Secure Element</strong> của iPhone nên bất kỳ trang web hay ứng dụng nào cũng <strong className="text-[#1d1d1f]">không thể tự ý đọc ngầm</strong> dữ liệu giao dịch khi bạn chạm iPhone ngoài đời.
             </p>
           </div>
@@ -71,14 +71,14 @@ export const ApplePayModal: React.FC<ApplePayModalProps> = ({ isOpen, onClose })
                 Cách lấy số tiền tự động 100% qua Phím tắt iOS
               </h4>
             </div>
-            <p className="text-xs text-[#86868b] leading-relaxed">
+            <p className="text-xs text-[#6e6e73] leading-relaxed">
               Hệ điều hành iOS có tính năng <strong className="text-[#1d1d1f]">Tự động hóa (Automation)</strong> khi quẹt Apple Pay. Mỗi khi bạn chạm thẻ, iPhone sẽ tự động kích hoạt và điền thẳng số tiền vào ứng dụng:
             </p>
 
             {/* Steps */}
             <div className="space-y-2.5 pt-1">
               <div className="flex gap-3 bg-[#f5f5f7] p-3 rounded-xl border border-black/[0.03]">
-                <span className="w-5 h-5 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">
+                <span className="w-5 h-5 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5">
                   1
                 </span>
                 <p className="text-xs text-[#1d1d1f]">
@@ -87,7 +87,7 @@ export const ApplePayModal: React.FC<ApplePayModalProps> = ({ isOpen, onClose })
               </div>
 
               <div className="flex gap-3 bg-[#f5f5f7] p-3 rounded-xl border border-black/[0.03]">
-                <span className="w-5 h-5 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">
+                <span className="w-5 h-5 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5">
                   2
                 </span>
                 <p className="text-xs text-[#1d1d1f]">
@@ -96,7 +96,7 @@ export const ApplePayModal: React.FC<ApplePayModalProps> = ({ isOpen, onClose })
               </div>
 
               <div className="flex gap-3 bg-[#f5f5f7] p-3 rounded-xl border border-black/[0.03]">
-                <span className="w-5 h-5 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">
+                <span className="w-5 h-5 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5">
                   3
                 </span>
                 <p className="text-xs text-[#1d1d1f]">
@@ -105,7 +105,7 @@ export const ApplePayModal: React.FC<ApplePayModalProps> = ({ isOpen, onClose })
               </div>
 
               <div className="flex gap-3 bg-[#f5f5f7] p-3 rounded-xl border border-black/[0.03]">
-                <span className="w-5 h-5 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">
+                <span className="w-5 h-5 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5">
                   4
                 </span>
                 <p className="text-xs text-[#1d1d1f]">
@@ -116,7 +116,7 @@ export const ApplePayModal: React.FC<ApplePayModalProps> = ({ isOpen, onClose })
 
             {/* Copyable Link Box */}
             <div className="bg-black/[0.03] p-3.5 rounded-2xl border border-black/[0.06] space-y-2">
-              <p className="text-[10px] font-semibold text-[#86868b] uppercase">Đường dẫn mẫu cho Phím tắt</p>
+              <p className="text-[11px] font-semibold text-[#6e6e73] uppercase">Đường dẫn mẫu cho Phím tắt</p>
               <div className="bg-white p-2.5 rounded-xl border border-black/[0.06] font-mono text-[11px] text-[#1d1d1f] break-all select-all">
                 {currentOrigin}/?amount=<strong>[Số_Tiền]</strong>&desc=<strong>[Tên_Cửa_Hàng]</strong>&wallet=TCB
               </div>
@@ -134,7 +134,7 @@ export const ApplePayModal: React.FC<ApplePayModalProps> = ({ isOpen, onClose })
           </div>
 
           {/* Quick Alternative: Paste SMS / Noti */}
-          <div className="border-t border-black/[0.05] pt-3 text-xs text-[#86868b]">
+          <div className="border-t border-black/[0.05] pt-3 text-xs text-[#6e6e73]">
             <p className="font-semibold text-[#1d1d1f] mb-1">💡 Mẹo thêm:</p>
             <p>
               Khi quẹt Apple Pay, thông báo trừ tiền của ngân hàng xuất hiện trên màn hình khóa. Bạn chỉ cần sao chép nội dung tin nhắn hoặc quét mã QR trên hoá đơn là app có thể tự nhận diện ngay lập tức.

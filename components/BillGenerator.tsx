@@ -29,6 +29,7 @@ export const BillGenerator: React.FC<BillGeneratorProps> = ({
   const [cachedBlob, setCachedBlob] = useState<Blob | null>(null);
   const [cachedFileName, setCachedFileName] = useState<string>('');
   const [shareSuccess, setShareSuccess] = useState<boolean>(false);
+  const [captureError, setCaptureError] = useState<string | null>(null);
 
   const BASE_FEE = 0; // Updated to 0 as requested
 
@@ -80,6 +81,7 @@ export const BillGenerator: React.FC<BillGeneratorProps> = ({
   };
 
   const handleDownloadImage = async () => {
+    setCaptureError(null);
     setIsCapturing(true);
     const element = document.getElementById('bill-receipt-node');
     const scrollContainer = element?.parentElement;
@@ -168,7 +170,7 @@ export const BillGenerator: React.FC<BillGeneratorProps> = ({
         }
     } catch (err) {
         console.error("Export failed", err);
-        alert("Không thể xuất ảnh hoá đơn. Vui lòng thử lại.");
+        setCaptureError("Không thể xuất ảnh hoá đơn. Vui lòng thử lại.");
     } finally {
         scrollContainer.style.overflow = originalOverflow;
         scrollContainer.style.height = originalHeight;
@@ -228,7 +230,7 @@ export const BillGenerator: React.FC<BillGeneratorProps> = ({
         {/* Apple Style Header */}
         <div className="bg-white border-b border-black/[0.06] px-6 py-4 text-[#1d1d1f] flex justify-between items-center shrink-0">
           <div>
-            <p className="text-[10px] text-[#86868b] uppercase tracking-wider font-semibold">Quyết toán chi phí</p>
+            <p className="text-[11px] text-[#6e6e73] uppercase tracking-wider font-semibold">Quyết toán chi phí</p>
             <h2 className="font-semibold text-base text-[#1d1d1f]">
               {isHistorical ? 'Hoá đơn thanh toán' : (step === 'preview' ? 'Đối soát cùng Mèo' : 'Xác nhận chuyển tiền')}
             </h2>
@@ -240,6 +242,15 @@ export const BillGenerator: React.FC<BillGeneratorProps> = ({
             <span className="material-symbols-rounded text-sm">close</span>
           </button>
         </div>
+
+        {captureError && (
+          <div className="mx-4 mt-3 px-3.5 py-2.5 rounded-2xl bg-[#ff3b30]/10 border border-[#ff3b30]/20 text-xs font-medium text-[#ff3b30] flex items-center justify-between gap-2 shrink-0">
+            <span>{captureError}</span>
+            <button type="button" onClick={() => setCaptureError(null)} className="text-[#ff3b30] hover:opacity-75">
+              <span className="material-symbols-rounded text-base">close</span>
+            </button>
+          </div>
+        )}
 
         {step === 'preview' ? (
             <>
@@ -260,7 +271,7 @@ export const BillGenerator: React.FC<BillGeneratorProps> = ({
                             </p>
                             <p className="text-xs text-[#86868b] font-medium mt-0.5">Khách hàng: <span className="text-[#1d1d1f] font-semibold">{MEO_NAME}</span></p>
                             {isHistorical && (
-                                <span className="inline-block mt-2 px-2.5 py-0.5 bg-[#f5f5f7] text-[10px] font-semibold text-[#86868b] rounded-full uppercase tracking-wider">Đã lưu lịch sử</span>
+                                <span className="inline-block mt-2 px-2.5 py-0.5 bg-[#f5f5f7] text-[11px] font-semibold text-[#6e6e73] rounded-full uppercase tracking-wider">Đã lưu lịch sử</span>
                             )}
                         </div>
 
@@ -338,7 +349,7 @@ export const BillGenerator: React.FC<BillGeneratorProps> = ({
                                 </p>
                             )}
                             
-                            <div className="text-center pt-6 text-[10px] text-[#86868b] tracking-wider uppercase font-medium">
+                            <div className="text-center pt-6 text-[11px] text-[#6e6e73] tracking-wider uppercase font-medium">
                                 Mèo Finance • Minimalist Living
                             </div>
                         </div>
@@ -421,7 +432,7 @@ export const BillGenerator: React.FC<BillGeneratorProps> = ({
                                         <p className={`text-xs font-bold leading-tight ${selectedTargetAccount === AccountType.MB ? 'text-[#003399]' : 'text-[#1d1d1f]'}`}>
                                             MB Bank
                                         </p>
-                                        <p className="text-[10px] text-[#86868b] truncate">Quân đội</p>
+                                        <p className="text-[11px] text-[#6e6e73] truncate">Quân đội</p>
                                     </div>
                                 </div>
                                 {selectedTargetAccount === AccountType.MB && (
@@ -451,7 +462,7 @@ export const BillGenerator: React.FC<BillGeneratorProps> = ({
                                         <p className={`text-xs font-bold leading-tight ${selectedTargetAccount === AccountType.TCB ? 'text-[#e3001b]' : 'text-[#1d1d1f]'}`}>
                                             Techcombank
                                         </p>
-                                        <p className="text-[10px] text-[#86868b] truncate">Kỹ thương</p>
+                                        <p className="text-[11px] text-[#6e6e73] truncate">Kỹ thương</p>
                                     </div>
                                 </div>
                                 {selectedTargetAccount === AccountType.TCB && (
@@ -516,7 +527,7 @@ export const BillGenerator: React.FC<BillGeneratorProps> = ({
             {/* Header */}
             <div className="px-5 py-3.5 bg-white border-b border-black/[0.06] flex items-center justify-between">
               <div>
-                <p className="text-[10px] text-[#86868b] uppercase tracking-wider font-semibold">Hoá đơn đã tạo</p>
+                <p className="text-[11px] text-[#6e6e73] uppercase tracking-wider font-semibold">Hoá đơn đã tạo</p>
                 <h3 className="text-sm font-semibold text-[#1d1d1f]">Xem & Lưu ảnh hoá đơn</h3>
               </div>
               <button

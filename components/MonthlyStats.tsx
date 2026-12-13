@@ -88,8 +88,8 @@ export const MonthlyStats: React.FC<MonthlyStatsProps> = ({ transactions }) => {
       </div>
 
       {/* Chart */}
-      <div className="h-36 w-full -ml-3">
-        <ResponsiveContainer width="100%" height="100%">
+      <div className="h-36 w-full min-w-0 -ml-3">
+        <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={144}>
           <AreaChart data={chartData} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
             <defs>
               <linearGradient id="appleIncomeGrad" x1="0" y1="0" x2="0" y2="1">

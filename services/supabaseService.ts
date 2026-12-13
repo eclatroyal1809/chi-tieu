@@ -52,7 +52,8 @@ export const updateAccountBalance = async (accountId: string, newBalance: number
 
 // Hàm tiện ích để seed dữ liệu ban đầu nếu bảng rỗng
 export const seedAccountsIfEmpty = async (initialAccounts: Account[]) => {
-    const { count } = await supabase.from('accounts').select('*', { count: 'exact', head: true });
+    const { count, error } = await supabase.from('accounts').select('*', { count: 'exact', head: true });
+    if (error) throw error;
     if (count === 0) {
         const dbData = initialAccounts.map(acc => ({
             id: acc.id,
@@ -61,8 +62,8 @@ export const seedAccountsIfEmpty = async (initialAccounts: Account[]) => {
             color: acc.color,
             icon: acc.icon
         }));
-        const { error } = await supabase.from('accounts').insert(dbData);
-        if (error) console.error("Error seeding accounts:", error);
+        const { error: insertError } = await supabase.from('accounts').insert(dbData);
+        if (insertError) throw insertError;
         return true; // Seeded
     }
     return false; // Already exists
@@ -192,6 +193,7 @@ export const updateShopProduct = async (productId: string, updates: any) => {
     if (updates.name !== undefined) dbUpdates.name = updates.name;
     if (updates.originalPrice !== undefined) dbUpdates.original_price = updates.originalPrice;
     if (updates.sellingPrice !== undefined) dbUpdates.selling_price = updates.sellingPrice;
+    if (updates.stock !== undefined) dbUpdates.stock = updates.stock;
     if (updates.importDate !== undefined) dbUpdates.import_date = updates.importDate;
     const { error } = await supabase.from('shop_products')
         .update(dbUpdates)
@@ -271,9 +273,30 @@ export const deleteShopOrder = async (orderId: string) => {
 };
 
 // --- SHOP FINANCES ---
+const getShopFinanceAccountMap = (): Record<string, string> => {
+    try {
+        const raw = localStorage.getItem('meo_shop_finance_accounts');
+        return raw ? JSON.parse(raw) : {};
+    } catch {
+        return {};
+    }
+};
+
+const saveShopFinanceAccountMap = (id: string, accountId?: string) => {
+    if (!accountId) return;
+    try {
+        const map = getShopFinanceAccountMap();
+        map[id] = accountId;
+        localStorage.setItem('meo_shop_finance_accounts', JSON.stringify(map));
+    } catch {
+        // ignore storage quota
+    }
+};
+
 export const getShopFinances = async (): Promise<any[]> => {
     const { data, error } = await supabase.from('shop_finances').select('*').order('date', { ascending: false });
     if (error) throw error;
+    const localMap = getShopFinanceAccountMap();
     return data.map(f => ({
         id: f.id,
         shopId: f.shop_id,
@@ -281,12 +304,16 @@ export const getShopFinances = async (): Promise<any[]> => {
         amount: Number(f.amount),
         description: f.description,
         category: f.category,
-        date: f.date
+        date: f.date,
+        accountId: f.account_id || localMap[f.id] || undefined
     }));
 };
 
 export const addShopFinance = async (finance: any) => {
-    const { error } = await supabase.from('shop_finances').insert({
+    if (finance.accountId) {
+        saveShopFinanceAccountMap(finance.id, finance.accountId);
+    }
+    const basePayload = {
         id: finance.id,
         shop_id: finance.shopId,
         type: finance.type,
@@ -294,8 +321,20 @@ export const addShopFinance = async (finance: any) => {
         description: finance.description,
         category: finance.category,
         date: finance.date
+    };
+    const { error } = await supabase.from('shop_finances').insert({
+        ...basePayload,
+        ...(finance.accountId ? { account_id: finance.accountId } : {})
     });
-    if (error) throw error;
+    if (error) {
+        const msg = String(error.message || '').toLowerCase();
+        if (error.code === 'PGRST204' || error.code === '42703' || msg.includes('account_id')) {
+            const { error: fallbackError } = await supabase.from('shop_finances').insert(basePayload);
+            if (fallbackError) throw fallbackError;
+            return;
+        }
+        throw error;
+    }
 };
 
 export const deleteShopFinance = async (id: string) => {
@@ -432,4 +471,139 @@ export const upsertGoldState = async (state: any) => {
         updated_at: new Date().toISOString()
     });
     if (error) throw error;
+};
+
+// --- BACKUP RESTORE ---
+export const restoreBackupToDatabase = async (data: {
+    accounts?: Account[];
+    transactions?: Transaction[];
+    products?: any[];
+    combos?: any[];
+    orders?: any[];
+    shopFinances?: any[];
+}, mode: 'replace' | 'merge' = 'replace') => {
+    // 1. Accounts
+    if (data.accounts && data.accounts.length > 0) {
+        const dbAccounts = data.accounts.map(acc => ({
+            id: acc.id,
+            name: acc.name,
+            balance: Number(acc.balance) || 0,
+            color: acc.color,
+            icon: acc.icon
+        }));
+        await supabase.from('accounts').upsert(dbAccounts);
+    }
+
+    // 2. Transactions
+    if (data.transactions && data.transactions.length > 0) {
+        if (mode === 'replace') {
+            try {
+                await supabase.from('transactions').delete().neq('id', '___non_existent___');
+            } catch (delErr) {
+                console.warn('Could not truncate transactions, relying on upsert:', delErr);
+            }
+        }
+        const dbTxList = data.transactions.map(tx => ({
+            id: String(tx.id),
+            date: tx.date,
+            description: tx.description,
+            amount: Number(tx.amount) || 0,
+            account_id: tx.accountId,
+            to_account_id: tx.toAccountId || null,
+            split_type: tx.splitType,
+            type: tx.type,
+            is_settled: tx.isSettled ?? false,
+            settlement_id: tx.settlementId || null
+        }));
+
+        for (let i = 0; i < dbTxList.length; i += 50) {
+            const chunk = dbTxList.slice(i, i + 50);
+            const { error } = await supabase.from('transactions').upsert(chunk);
+            if (error) console.error("Error upserting transactions chunk:", error);
+        }
+    }
+
+    // 3. Shop Products
+    if (data.products && data.products.length > 0) {
+        const dbProducts = data.products.map(p => ({
+            id: String(p.id),
+            shop_id: p.shopId || p.shop_id || '1',
+            name: p.name,
+            original_price: Number(p.originalPrice ?? p.original_price ?? 0),
+            selling_price: Number(p.sellingPrice ?? p.selling_price ?? 0),
+            stock: Number(p.stock ?? 0),
+            import_date: p.importDate || p.import_date || new Date().toISOString()
+        }));
+        for (let i = 0; i < dbProducts.length; i += 50) {
+            const chunk = dbProducts.slice(i, i + 50);
+            await supabase.from('shop_products').upsert(chunk);
+        }
+    }
+
+    // 4. Shop Combos
+    if (data.combos && data.combos.length > 0) {
+        const dbCombos = data.combos.map(c => ({
+            id: String(c.id),
+            shop_id: c.shopId || c.shop_id || '1',
+            name: c.name,
+            price: Number(c.price ?? 0),
+            cost: Number(c.cost ?? 0),
+            stock: Number(c.stock ?? 0),
+            description: c.description || '',
+            items: typeof c.items === 'string' ? c.items : JSON.stringify(c.items || []),
+            created_at: c.createdAt || c.created_at || new Date().toISOString()
+        }));
+        for (let i = 0; i < dbCombos.length; i += 50) {
+            const chunk = dbCombos.slice(i, i + 50);
+            try {
+                await supabase.from('shop_combos').upsert(chunk);
+            } catch (err) {
+                console.warn('Combo upsert error:', err);
+            }
+        }
+    }
+
+    // 5. Shop Orders
+    if (data.orders && data.orders.length > 0) {
+        const dbOrders = data.orders.map(o => ({
+            id: String(o.id),
+            shop_id: o.shopId || o.shop_id || '1',
+            channel: o.channel || 'DIRECT',
+            name: o.name || '',
+            phone: o.phone || '',
+            address: o.address || '',
+            product_id: o.productId || o.product_id || '',
+            qty: Number(o.qty ?? 1),
+            deposit: Number(o.deposit ?? 0),
+            shipping: Number(o.shipping ?? 0),
+            voucher: Number(o.voucher ?? 0),
+            payment_fee: Number(o.paymentFee ?? o.payment_fee ?? 0),
+            status: o.status || 'DONE',
+            payment_method: o.paymentMethod || o.payment_method || 'CASH',
+            total_amount: Number(o.totalAmount ?? o.total_amount ?? 0),
+            net_revenue: Number(o.netRevenue ?? o.net_revenue ?? 0),
+            date: o.date || new Date().toISOString()
+        }));
+        for (let i = 0; i < dbOrders.length; i += 50) {
+            const chunk = dbOrders.slice(i, i + 50);
+            await supabase.from('shop_orders').upsert(chunk);
+        }
+    }
+
+    // 6. Shop Finances
+    if (data.shopFinances && data.shopFinances.length > 0) {
+        const dbFinances = data.shopFinances.map(f => ({
+            id: String(f.id),
+            shop_id: f.shopId || f.shop_id || '1',
+            type: f.type || 'EXPENSE',
+            amount: Number(f.amount ?? 0),
+            description: f.description || '',
+            category: f.category || '',
+            date: f.date || new Date().toISOString()
+        }));
+        for (let i = 0; i < dbFinances.length; i += 50) {
+            const chunk = dbFinances.slice(i, i + 50);
+            await supabase.from('shop_finances').upsert(chunk);
+        }
+    }
 };

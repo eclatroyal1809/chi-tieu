@@ -80,4 +80,5 @@ export interface ShopFinance {
   description: string;
   category: string;
   date: string;
+  accountId?: AccountType;
 }

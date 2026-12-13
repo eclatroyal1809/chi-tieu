@@ -1,15 +1,19 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import jsQR from 'jsqr';
 import { parseVietQR, VIETNAM_BANKS, getVietQRDeepLink, getDirectAppScheme, getDirectQRScannerScheme, getDynamicVietQRImage, ParsedVietQR } from '../utils/vietqr';
-import { AccountType, TransactionType, SplitType } from '../types';
+import { Account, AccountType, SplitType } from '../types';
+import { SPLIT_OPTIONS } from '../constants';
 
 interface QRScannerModalProps {
   isOpen: boolean;
   onClose: () => void;
+  accounts?: Account[];
   onLogTransaction?: (data: {
     amount: number;
     description: string;
     account: AccountType;
+    splitType: SplitType;
+    date: Date;
   }) => void;
   getAmountSuggestions: (val: string) => number[];
   formatCurrency: (amount: number) => string;
@@ -40,10 +44,12 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
   const [note, setNote] = useState<string>('Chuyen tien');
   const [selectedPayerBank, setSelectedPayerBank] = useState<'tcb' | 'mb'>('tcb');
   const [autoLogToLedger, setAutoLogToLedger] = useState<boolean>(true);
+  const [selectedSplitType, setSelectedSplitType] = useState<SplitType>(SplitType.ME_ONLY);
   const [qrImageUrl, setQrImageUrl] = useState<string>('');
   const [copiedField, setCopiedField] = useState<'account' | 'amount' | 'all' | null>(null);
   const [isSavingQR, setIsSavingQR] = useState<boolean>(false);
   const [saveQRSuccess, setSaveQRSuccess] = useState<boolean>(false);
+  const [modalError, setModalError] = useState<string | null>(null);
 
   // Video & Canvas Refs
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -192,9 +198,10 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
         const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
         const code = jsQR(imageData.data, imageData.width, imageData.height);
         if (code && code.data) {
+          setModalError(null);
           handleScannedCode(code.data);
         } else {
-          alert('Không tìm thấy mã QR hợp lệ trong ảnh đã chọn. Vui lòng thử lại với ảnh rõ hơn.');
+          setModalError('Không tìm thấy mã QR hợp lệ trong ảnh đã chọn. Vui lòng thử lại với ảnh rõ hơn.');
         }
       };
       img.src = event.target?.result as string;
@@ -268,9 +275,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
       setTimeout(() => setSaveQRSuccess(false), 4000);
       return true;
     } catch {
-      window.open(imgUrl, '_blank');
-      setSaveQRSuccess(true);
-      setTimeout(() => setSaveQRSuccess(false), 4000);
+      setModalError('Không thể tự tải ảnh QR. Bạn có thể nhấn giữ trực tiếp lên mã QR để lưu ảnh.');
       return false;
     } finally {
       setIsSavingQR(false);
@@ -299,7 +304,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
     try {
       window.location.href = url;
     } catch {
-      window.open(url, '_blank');
+      setModalError('Không thể mở tự động ứng dụng ngân hàng trên thiết bị này. Vui lòng mở app ngân hàng và quét mã QR đã lưu.');
     }
   };
 
@@ -311,13 +316,14 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
   ) => {
     const amountNum = parseSmartAmount(amountInput);
     if (!accountNumber) {
-      alert('Vui lòng nhập hoặc kiểm tra số tài khoản nhận tiền.');
+      setModalError('Vui lòng nhập hoặc kiểm tra số tài khoản nhận tiền.');
       return;
     }
     if (amountNum <= 0) {
-      alert('Vui lòng nhập số tiền cần chuyển.');
+      setModalError('Vui lòng nhập số tiền cần chuyển.');
       return;
     }
+    setModalError(null);
 
     setSelectedPayerBank(targetPayer);
 
@@ -333,7 +339,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
     // Auto copy account number to clipboard so banking app can detect it
     handleCopyText(accountNumber, 'account');
 
-    // If auto log is checked, record transaction in ledger
+    // If auto log is checked, record transaction in ledger with full splitType and date
     if (autoLogToLedger && onLogTransaction) {
       const accountType = targetPayer === 'tcb' ? AccountType.TCB : AccountType.MB;
       const bankInfo = VIETNAM_BANKS.find(b => b.code === selectedBankCode);
@@ -341,7 +347,9 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
       onLogTransaction({
         amount: amountNum,
         description: desc,
-        account: accountType
+        account: accountType,
+        splitType: selectedSplitType,
+        date: new Date()
       });
     }
 
@@ -364,11 +372,13 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
     if (isOpen) {
       setStep('scan');
       setCameraError(null);
+      setModalError(null);
       setParsedData(null);
       setAccountNumber('');
       setBeneficiaryName('');
       setAmountInput('');
       setNote('Chuyen tien');
+      setSelectedSplitType(SplitType.ME_ONLY);
       startCamera();
     } else {
       stopCamera();
@@ -404,7 +414,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
           </div>
           <button 
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-[#f5f5f7] hover:bg-black/5 flex items-center justify-center text-[#86868b] transition-colors"
+            className="w-8 h-8 rounded-full bg-[#f5f5f7] hover:bg-black/5 flex items-center justify-center text-[#6e6e73] transition-colors"
           >
             <span className="material-symbols-rounded text-base">close</span>
           </button>
@@ -412,11 +422,19 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
 
         {/* Modal Body */}
         <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+          {modalError && (
+            <div className="px-3.5 py-2.5 rounded-2xl bg-[#ff3b30]/10 border border-[#ff3b30]/20 text-xs font-medium text-[#ff3b30] flex items-center justify-between gap-2">
+              <span>{modalError}</span>
+              <button type="button" onClick={() => setModalError(null)} className="shrink-0 hover:opacity-75">
+                <span className="material-symbols-rounded text-base">close</span>
+              </button>
+            </div>
+          )}
           
           {/* STEP 1: SCAN QR CAMERA VIEW */}
           {step === 'scan' && (
             <div className="space-y-4">
-              <p className="text-xs text-[#86868b] text-center">
+              <p className="text-xs text-[#6e6e73] text-center">
                 Hướng camera về phía mã QR hoặc tải ảnh mã QR từ thư viện ảnh
               </p>
 
@@ -523,15 +541,15 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
               {/* Recipient Details Card */}
               <div className="bg-[#f5f5f7] p-4 rounded-2xl border border-black/[0.04] space-y-3">
                 <div className="flex justify-between items-center">
-                  <span className="text-[10px] font-semibold text-[#86868b] uppercase tracking-wider">Tài khoản nhận</span>
-                  <span className="text-[10px] font-semibold text-[#0071e3] bg-[#0071e3]/10 px-2 py-0.5 rounded-full">
+                  <span className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider">Tài khoản nhận</span>
+                  <span className="text-[11px] font-semibold text-[#0071e3] bg-[#0071e3]/10 px-2 py-0.5 rounded-full">
                     VietQR 24/7
                   </span>
                 </div>
 
                 {/* Bank Selector */}
                 <div>
-                  <label className="text-[10px] text-[#86868b] font-medium block mb-1">Ngân hàng thụ hưởng</label>
+                  <label className="text-[11px] text-[#6e6e73] font-medium block mb-1">Ngân hàng thụ hưởng</label>
                   <select
                     value={selectedBankCode}
                     onChange={(e) => setSelectedBankCode(e.target.value)}
@@ -548,7 +566,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
                 {/* Account Number */}
                 <div className="flex items-center gap-2">
                   <div className="flex-1">
-                    <label className="text-[10px] text-[#86868b] font-medium block mb-0.5">Số tài khoản</label>
+                    <label className="text-[11px] text-[#6e6e73] font-medium block mb-0.5">Số tài khoản</label>
                     <input
                       type="text"
                       value={accountNumber}
@@ -574,7 +592,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
                 {/* Beneficiary Name if present */}
                 {beneficiaryName && (
                   <div>
-                    <label className="text-[10px] text-[#86868b] font-medium block mb-0.5">Người thụ hưởng</label>
+                    <label className="text-[11px] text-[#6e6e73] font-medium block mb-0.5">Người thụ hưởng</label>
                     <p className="text-xs font-semibold uppercase text-[#1d1d1f] bg-white px-3 py-2 rounded-xl border border-black/[0.06]">
                       {beneficiaryName}
                     </p>
@@ -584,7 +602,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
 
               {/* Amount Input with Smart Suggestions */}
               <div className="bg-white p-4 rounded-2xl border border-black/[0.06] shadow-sm">
-                <label className="text-[10px] font-semibold text-[#86868b] uppercase tracking-wider block text-center mb-1">
+                <label className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider block text-center mb-1">
                   Số tiền chuyển khoản
                 </label>
                 
@@ -598,10 +616,10 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
                       placeholder="0"
                       className="text-3xl sm:text-4xl font-semibold tracking-tight text-center outline-none bg-transparent placeholder-black/15 text-[#1d1d1f] max-w-[240px]"
                     />
-                    <span className="text-sm font-semibold text-[#86868b] ml-1">₫</span>
+                    <span className="text-sm font-semibold text-[#6e6e73] ml-1">₫</span>
                   </div>
                   {amountInput && (
-                    <p className="text-xs font-medium text-[#86868b] mt-0.5">
+                    <p className="text-xs font-medium text-[#6e6e73] mt-0.5">
                       {formatCurrency(parseSmartAmount(amountInput))}
                     </p>
                   )}
@@ -609,7 +627,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
 
                 {/* Smart Amount Suggestions */}
                 <div className="pt-1">
-                  <p className="text-[10px] text-center font-semibold text-[#86868b] uppercase tracking-wider mb-1.5">
+                  <p className="text-[11px] text-center font-semibold text-[#6e6e73] uppercase tracking-wider mb-1.5">
                     Gợi ý số tiền nhanh
                   </p>
                   <div className="flex items-center justify-center gap-1.5 overflow-x-auto no-scrollbar py-1 px-1 flex-wrap">
@@ -633,7 +651,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
 
               {/* Transfer Note / Message */}
               <div>
-                <label className="text-[10px] font-semibold text-[#86868b] uppercase tracking-wider block mb-1 px-1">
+                <label className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider block mb-1 px-1">
                   Nội dung chuyển tiền
                 </label>
                 <input
@@ -645,22 +663,52 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
                 />
               </div>
 
-              {/* Auto Log Checkbox */}
-              <label className="flex items-center gap-2.5 px-1 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={autoLogToLedger}
-                  onChange={(e) => setAutoLogToLedger(e.target.checked)}
-                  className="w-4 h-4 rounded text-[#0071e3] accent-[#1d1d1f] focus:ring-0 cursor-pointer"
-                />
-                <span className="text-xs text-[#1d1d1f] font-medium">
-                  Tự động ghi nhận vào sổ chi tiêu của ví tương ứng
-                </span>
-              </label>
+              {/* Auto Log Checkbox & Quick Split Selector */}
+              <div className="bg-[#f5f5f7] p-3.5 rounded-2xl border border-black/[0.04] space-y-3">
+                <label className="flex items-center gap-2.5 cursor-pointer select-none min-h-[36px]">
+                  <input
+                    type="checkbox"
+                    checked={autoLogToLedger}
+                    onChange={(e) => setAutoLogToLedger(e.target.checked)}
+                    className="w-4 h-4 rounded text-[#0071e3] accent-[#1d1d1f] focus:ring-0 cursor-pointer"
+                  />
+                  <span className="text-xs text-[#1d1d1f] font-semibold">
+                    Tự động ghi nhận vào sổ chi tiêu của ví tương ứng
+                  </span>
+                </label>
+
+                {autoLogToLedger && (
+                  <div className="pt-1 border-t border-black/[0.05]">
+                    <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider mb-2">
+                      Phân bổ chi phí
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {SPLIT_OPTIONS.map((opt) => {
+                        const isSelected = selectedSplitType === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setSelectedSplitType(opt.id as SplitType)}
+                            className={`min-h-[40px] px-2.5 py-2 rounded-xl text-xs font-medium border text-left flex items-center gap-2 transition-all active:scale-[0.98] ${
+                              isSelected
+                                ? 'bg-[#0071e3]/10 border-[#0071e3] text-[#0071e3] font-semibold'
+                                : 'bg-white border-black/[0.05] text-[#1d1d1f] hover:border-black/15'
+                            }`}
+                          >
+                            <span className="material-symbols-rounded text-sm shrink-0">{opt.icon}</span>
+                            <span className="truncate">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {/* Primary Bank Buttons: Techcombank & MB Bank */}
               <div className="pt-2 space-y-3">
-                <p className="text-[11px] font-semibold text-[#86868b] uppercase tracking-wider text-center">
+                <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider text-center">
                   Chọn ứng dụng ngân hàng để chuyển
                 </p>
 
@@ -678,12 +726,12 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
                       </div>
                       <div className="text-left">
                         <p className="font-semibold text-sm">Chuyển qua Techcombank</p>
-                        <p className="text-[10px] text-white/80">Lưu mã QR chứa {formatCurrency(parseSmartAmount(amountInput))} + Mở app</p>
+                        <p className="text-[11px] text-white/80">Lưu mã QR chứa {formatCurrency(parseSmartAmount(amountInput))} + Mở app</p>
                       </div>
                     </div>
                     <span className="material-symbols-rounded text-lg">arrow_forward</span>
                   </button>
-                  <p className="text-[10px] text-[#86868b] text-center px-1">
+                  <p className="text-[11px] text-[#6e6e73] text-center px-1">
                     ⚡ Tự động tải mã QR để vào app quét ảnh điền đúng 100% số tiền
                   </p>
                 </div>
@@ -702,12 +750,12 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
                       </div>
                       <div className="text-left">
                         <p className="font-semibold text-sm">Chuyển qua MB Bank</p>
-                        <p className="text-[10px] text-white/80">Lưu mã QR chứa {formatCurrency(parseSmartAmount(amountInput))} + Mở app</p>
+                        <p className="text-[11px] text-white/80">Lưu mã QR chứa {formatCurrency(parseSmartAmount(amountInput))} + Mở app</p>
                       </div>
                     </div>
                     <span className="material-symbols-rounded text-lg">arrow_forward</span>
                   </button>
-                  <p className="text-[10px] text-[#86868b] text-center px-1">
+                  <p className="text-[11px] text-[#6e6e73] text-center px-1">
                     ⚡ Tự động tải mã QR để vào app quét ảnh điền đúng 100% số tiền
                   </p>
                 </div>
@@ -740,7 +788,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
                 <h4 className="text-base font-semibold text-[#1d1d1f]">
                   Đang kết nối app {selectedPayerBank === 'tcb' ? 'Techcombank' : 'MB Bank'}
                 </h4>
-                <p className="text-xs text-[#86868b] mt-1 max-w-xs mx-auto">
+                <p className="text-xs text-[#6e6e73] mt-1 max-w-xs mx-auto">
                   Số tiền cần chuyển: <strong className="text-[#1d1d1f] text-sm">{formatCurrency(parseSmartAmount(amountInput))}</strong>
                   <br />
                   STK nhận: <strong className="text-[#1d1d1f] font-mono">{accountNumber}</strong>
@@ -766,7 +814,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
                     <span>Tự động điền 100% số tiền qua Quét ảnh:</span>
                   </div>
                   {saveQRSuccess && (
-                    <span className="text-[10px] text-[#34c759] font-bold bg-[#34c759]/15 px-2 py-0.5 rounded-full flex items-center gap-1 animate-pulse">
+                    <span className="text-[11px] text-[#34c759] font-bold bg-[#34c759]/15 px-2.5 py-0.5 rounded-full flex items-center gap-1">
                       <span className="material-symbols-rounded text-xs">check</span>
                       Đã lưu ảnh QR
                     </span>
@@ -775,15 +823,15 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
                 
                 <div className="space-y-2 text-[11px] text-[#48484a] leading-relaxed">
                   <div className="flex items-start gap-2.5">
-                    <span className="w-5 h-5 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">1</span>
+                    <span className="w-5 h-5 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5">1</span>
                     <span>Bấm nút <strong>"Lưu ảnh QR vào máy"</strong> bên dưới (ảnh chứa sẵn số tiền {formatCurrency(parseSmartAmount(amountInput))}).</span>
                   </div>
                   <div className="flex items-start gap-2.5">
-                    <span className="w-5 h-5 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">2</span>
+                    <span className="w-5 h-5 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5">2</span>
                     <span>Mở app {selectedPayerBank === 'tcb' ? 'Techcombank' : 'MB Bank'}, bấm biểu tượng <strong>Quét mã QR</strong> ở góc trên màn hình.</span>
                   </div>
                   <div className="flex items-start gap-2.5">
-                    <span className="w-5 h-5 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">3</span>
+                    <span className="w-5 h-5 rounded-full bg-[#1d1d1f] text-white flex items-center justify-center text-[11px] font-bold shrink-0 mt-0.5">3</span>
                     <span>Bấm <strong>"Chọn ảnh từ thư viện"</strong> (chọn ảnh QR vừa lưu ở đầu album). 👉 <strong>App sẽ tự động mở màn hình chuyển tiền và điền đúng {formatCurrency(parseSmartAmount(amountInput))} 100%!</strong></span>
                   </div>
                 </div>
@@ -808,7 +856,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
 
               {/* 1-Tap Copy Shortcuts (Phương án 2: Chép dán nhanh) */}
               <div className="bg-white p-3.5 rounded-2xl border border-black/[0.06] text-left space-y-2">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#86868b]">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73]">
                   Sao chép nhanh nếu bạn tự nhập trong app
                 </p>
                 <div className="grid grid-cols-2 gap-2">
@@ -818,7 +866,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
                     className="py-2 px-3 bg-[#f5f5f7] hover:bg-[#e8e8ed] active:scale-95 rounded-xl text-left border border-black/[0.04] transition-all flex items-center justify-between"
                   >
                     <div className="min-w-0">
-                      <p className="text-[9px] text-[#86868b] uppercase font-semibold">Số tiền</p>
+                      <p className="text-[11px] text-[#6e6e73] uppercase font-semibold">Số tiền</p>
                       <p className="text-xs font-semibold text-[#1d1d1f] truncate">{formatCurrency(parseSmartAmount(amountInput))}</p>
                     </div>
                     <span className="material-symbols-rounded text-sm text-[#0071e3] shrink-0">
@@ -832,7 +880,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
                     className="py-2 px-3 bg-[#f5f5f7] hover:bg-[#e8e8ed] active:scale-95 rounded-xl text-left border border-black/[0.04] transition-all flex items-center justify-between"
                   >
                     <div className="min-w-0">
-                      <p className="text-[9px] text-[#86868b] uppercase font-semibold">Số tài khoản</p>
+                      <p className="text-[11px] text-[#6e6e73] uppercase font-semibold">Số tài khoản</p>
                       <p className="text-xs font-semibold text-[#1d1d1f] truncate font-mono">{accountNumber}</p>
                     </div>
                     <span className="material-symbols-rounded text-sm text-[#0071e3] shrink-0">
@@ -850,7 +898,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
                     alt="VietQR Dynamic"
                     className="w-44 h-44 mx-auto rounded-xl bg-white p-2 shadow-sm border border-black/[0.06]"
                   />
-                  <p className="text-[10px] text-[#86868b]">Mã VietQR chứa {formatCurrency(parseSmartAmount(amountInput))}</p>
+                  <p className="text-[11px] text-[#6e6e73]">Mã VietQR chứa {formatCurrency(parseSmartAmount(amountInput))}</p>
                 </div>
               )}
 
@@ -876,7 +924,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
                   onClick={() => openBankApp(selectedPayerBank, 'app')}
                   className="w-full py-2.5 bg-white border border-black/[0.08] hover:bg-black/5 text-[#1d1d1f] font-semibold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all active:scale-[0.98]"
                 >
-                  <span className="material-symbols-rounded text-base text-[#86868b]">open_in_new</span>
+                  <span className="material-symbols-rounded text-base text-[#6e6e73]">open_in_new</span>
                   <span>Mở ứng dụng {selectedPayerBank === 'tcb' ? 'Techcombank' : 'MB Bank'}</span>
                 </button>
 

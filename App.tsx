@@ -1,11 +1,12 @@
-import React, { useState, useEffect } from 'react';
-import { AccountType, Account, Transaction, SplitType, TransactionType } from './types';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { AccountType, Account, Transaction, SplitType, TransactionType, ShopProduct, ShopOrder } from './types';
 import { INITIAL_ACCOUNTS, SPLIT_OPTIONS, MEO_NAME } from './constants';
 import { AccountCard } from './components/AccountCard';
 import { BillGenerator } from './components/BillGenerator';
 import { MonthlyStats } from './components/MonthlyStats';
 import { QRScannerModal } from './components/QRScannerModal';
 import { ApplePayModal } from './components/ApplePayModal';
+import { BackupRestoreModal } from './components/BackupRestoreModal';
 import * as supabaseService from './services/supabaseService';
 import { supabase } from './supabaseClient';
 import { motion, AnimatePresence } from 'motion/react';
@@ -30,15 +31,41 @@ export default function App() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [configError, setConfigError] = useState<string | null>(null);
+  const [offlineNotice, setOfflineNotice] = useState<string | null>(null);
+  const [isRetryingSync, setIsRetryingSync] = useState(false);
 
   // Active Tab - 3 tabs: Home, History, Shop
   const [activeTab, setActiveTab] = useState<'home' | 'history' | 'shop'>('home');
   const [historyFilter, setHistoryFilter] = useState<'MEO' | 'ME' | 'BILL'>('MEO');
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyWalletFilter, setHistoryWalletFilter] = useState<'ALL' | AccountType>('ALL');
+  const [historyDatePreset, setHistoryDatePreset] = useState<'ALL' | 'TODAY' | '7D' | 'MONTH' | 'CUSTOM'>('ALL');
+  const [historyStartDate, setHistoryStartDate] = useState<Date | null>(null);
+  const [historyEndDate, setHistoryEndDate] = useState<Date | null>(null);
   
   const [showBill, setShowBill] = useState(false);
   const [showTransfer, setShowTransfer] = useState(false);
   const [showQRScanner, setShowQRScanner] = useState(false);
   const [showApplePayGuide, setShowApplePayGuide] = useState(false);
+  const [showBackupModal, setShowBackupModal] = useState(false);
+
+  // Unified Apple Toast & Confirm Sheet State (replaces browser alert/confirm)
+  const [toast, setToast] = useState<{ id: number; message: string; type: 'success' | 'error' | 'info' } | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    destructive?: boolean;
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
+
+  const showToast = (message: string, type: 'success' | 'error' | 'info' = 'info') => {
+    const id = Date.now();
+    setToast({ id, message, type });
+    setTimeout(() => {
+      setToast(prev => (prev?.id === id ? null : prev));
+    }, 3200);
+  };
   
   // Delete Confirmation State
   const [deletingTx, setDeletingTx] = useState<Transaction | null>(null);
@@ -78,13 +105,11 @@ export default function App() {
   const [orders, setOrders] = useState<any[]>([]);
   const [shopFinances, setShopFinances] = useState<any[]>([]);
   const [editingProduct, setEditingProduct] = useState<any | null>(null);
-  const [editProdForm, setEditProdForm] = useState({ name: '', originalPrice: '', sellingPrice: '' });
+  const [editProdForm, setEditProdForm] = useState({ name: '', originalPrice: '', sellingPrice: '', stock: '' });
 
   const [invForm, setInvForm] = useState({ name: '', originalPrice: '', sellingPrice: '', stock: '1', date: new Date(), accountId: AccountType.MB });
   const [ordForm, setOrdForm] = useState({ channel: 'Shopee', name: '', phone: '', address: '', productId: '', qty: '1', deposit: '', depositAccountId: AccountType.MB, shipping: '', voucher: '', paymentFee: '', status: 'Chưa Gửi Hàng', paymentMethod: 'Đang Thanh Toán' });
-  const [financeToDelete, setFinanceToDelete] = useState<string|null>(null);
   const [ordItems, setOrdItems] = useState<{productId: string, qty: string, price?: string, comboId?: string, isCombo?: boolean}[]>([
-    { productId: '', qty: '1', price: '' },
     { productId: '', qty: '1', price: '' }
   ]);
   const [finForm, setFinForm] = useState({ type: 'INCOME', amount: '', desc: '', category: 'Khác', date: new Date(), accountId: AccountType.MB });
@@ -93,47 +118,160 @@ export default function App() {
 
   const BASE_FEE = 0;
 
-  // Initial Data Fetching
-  useEffect(() => {
-    const loadData = async () => {
-        setIsLoading(true);
-        
-        if ((supabase as any).supabaseUrl && (supabase as any).supabaseUrl.includes('your-project')) {
-             setConfigError("Vui lòng cấu hình Supabase URL và Key trong file supabaseClient.ts hoặc biến môi trường.");
-             setIsLoading(false);
-             return;
-        }
+  const CACHE_STORAGE_KEY = 'meo_finance_cache_v1';
 
+  const loadDataFromServer = useCallback(async (isCancelled?: () => boolean) => {
+    const supabaseUrl = (supabase as any).supabaseUrl;
+    if (supabaseUrl && supabaseUrl.includes('your-project')) {
+      setConfigError("Vui lòng cấu hình Supabase URL và Key trong file supabaseClient.ts hoặc biến môi trường.");
+      setIsLoading(false);
+      return;
+    }
+
+    const withRetry = async <T,>(fn: () => Promise<T>, attempts = 3): Promise<T> => {
+      let lastError: any;
+      for (let i = 0; i < attempts; i++) {
+        if (isCancelled?.()) throw new Error('CANCELLED');
         try {
-            await supabaseService.seedAccountsIfEmpty(INITIAL_ACCOUNTS);
-            
-            const [fetchedAccounts, fetchedTransactions, fetchedShopProducts, fetchedShopCombos, fetchedShopOrders, fetchedShopFinances] = await Promise.all([
-                supabaseService.getAccounts(),
-                supabaseService.getTransactions(),
-                supabaseService.getShopProducts(),
-                supabaseService.getShopCombos(activeShop).catch(() => []),
-                supabaseService.getShopOrders(),
-                supabaseService.getShopFinances()
-            ]);
-
-            // Filter out TET_SAVING completely as requested
-            const cleanAccounts = fetchedAccounts.filter(a => a.id !== AccountType.TET_SAVING);
-            setAccounts(cleanAccounts);
-            setTransactions(fetchedTransactions);
-            setProducts(fetchedShopProducts);
-            setCombos(fetchedShopCombos);
-            setOrders(fetchedShopOrders);
-            setShopFinances(fetchedShopFinances);
-        } catch (error) {
-            console.error("Failed to load data from Supabase:", error);
-            setConfigError("Không thể kết nối đến dữ liệu. Vui lòng kiểm tra cấu hình Supabase.");
-        } finally {
-            setIsLoading(false);
+          return await fn();
+        } catch (err: any) {
+          lastError = err;
+          if (i < attempts - 1) {
+            await new Promise(resolve => setTimeout(resolve, 400 * (i + 1)));
+          }
         }
+      }
+      throw lastError;
     };
 
-    loadData();
+    try {
+      const [fetchedAccountsRaw, fetchedTransactions, fetchedShopProducts, fetchedShopCombos, fetchedShopOrders, fetchedShopFinances] = await withRetry(() =>
+        Promise.all([
+          supabaseService.getAccounts(),
+          supabaseService.getTransactions(),
+          supabaseService.getShopProducts(),
+          supabaseService.getShopCombos(activeShop).catch(() => []),
+          supabaseService.getShopOrders(),
+          supabaseService.getShopFinances()
+        ])
+      );
+
+      if (isCancelled?.()) return;
+
+      let fetchedAccounts = fetchedAccountsRaw;
+      if (fetchedAccounts.length === 0) {
+        await supabaseService.seedAccountsIfEmpty(INITIAL_ACCOUNTS);
+        fetchedAccounts = await supabaseService.getAccounts();
+      }
+
+      if (isCancelled?.()) return;
+
+      const cleanAccounts = fetchedAccounts.filter(a => a.id !== AccountType.TET_SAVING);
+      setAccounts(cleanAccounts);
+      setTransactions(fetchedTransactions);
+      setProducts(fetchedShopProducts);
+      setCombos(fetchedShopCombos);
+      setOrders(fetchedShopOrders);
+      setShopFinances(fetchedShopFinances);
+      setConfigError(null);
+      setOfflineNotice(null);
+
+      try {
+        localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify({
+          savedAt: new Date().toISOString(),
+          accounts: cleanAccounts,
+          transactions: fetchedTransactions,
+          products: fetchedShopProducts,
+          combos: fetchedShopCombos,
+          orders: fetchedShopOrders,
+          shopFinances: fetchedShopFinances
+        }));
+      } catch {
+        // ignore storage quota errors
+      }
+    } catch (error: any) {
+      if (error?.message === 'CANCELLED' || isCancelled?.()) return;
+      console.warn("Supabase fetch unavailable, falling back to local cache:", error?.message || error);
+
+      // Hydrate from local cache or latest backup so the app stays usable instead of bricking on transient network failure
+      let hydrated = false;
+      try {
+        const cachedRaw = localStorage.getItem(CACHE_STORAGE_KEY);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw);
+          if (Array.isArray(cached.accounts)) {
+            setAccounts(cached.accounts.filter((a: Account) => a.id !== AccountType.TET_SAVING));
+            setTransactions(Array.isArray(cached.transactions) ? cached.transactions : []);
+            setProducts(Array.isArray(cached.products) ? cached.products : []);
+            setCombos(Array.isArray(cached.combos) ? cached.combos : []);
+            setOrders(Array.isArray(cached.orders) ? cached.orders : []);
+            setShopFinances(Array.isArray(cached.shopFinances) ? cached.shopFinances : []);
+            hydrated = true;
+          }
+        } else {
+          const backupRaw = localStorage.getItem('meo_finance_latest_backup');
+          if (backupRaw) {
+            const parsed = JSON.parse(backupRaw);
+            if (parsed?.data) {
+              setAccounts((parsed.data.accounts || INITIAL_ACCOUNTS).filter((a: Account) => a.id !== AccountType.TET_SAVING));
+              setTransactions(parsed.data.transactions || []);
+              setProducts(parsed.data.products || []);
+              setCombos(parsed.data.combos || []);
+              setOrders(parsed.data.orders || []);
+              setShopFinances(parsed.data.shopFinances || []);
+              hydrated = true;
+            }
+          }
+        }
+      } catch {
+        // ignore corrupted cache
+      }
+
+      if (!hydrated) {
+        setAccounts(INITIAL_ACCOUNTS.filter(a => a.id !== AccountType.TET_SAVING));
+      }
+
+      setConfigError(null);
+      setOfflineNotice(
+        hydrated
+          ? 'Không thể đồng bộ máy chủ — đang hiển thị dữ liệu đã lưu trên máy.'
+          : 'Không thể kết nối máy chủ Supabase. Kiểm tra kết nối mạng và thử lại.'
+      );
+    } finally {
+      if (!isCancelled?.()) {
+        setIsLoading(false);
+        setIsRetryingSync(false);
+      }
+    }
   }, [activeShop]);
+
+  // Initial Data Fetching
+  useEffect(() => {
+    let cancelled = false;
+    setIsLoading(true);
+    loadDataFromServer(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
+  }, [loadDataFromServer]);
+
+  // Keep local offline cache synced whenever live data updates
+  useEffect(() => {
+    if (isLoading || offlineNotice || accounts.length === 0) return;
+    try {
+      localStorage.setItem(CACHE_STORAGE_KEY, JSON.stringify({
+        savedAt: new Date().toISOString(),
+        accounts,
+        transactions,
+        products,
+        combos,
+        orders,
+        shopFinances
+      }));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [isLoading, offlineNotice, accounts, transactions, products, combos, orders, shopFinances]);
 
   // Handle incoming Apple Shortcuts / Apple Pay Automation URL params
   // Format: ?amount=50000&desc=Highlands%20Coffee&wallet=TCB
@@ -169,6 +307,24 @@ export default function App() {
     } catch (e) {
       console.warn('Error reading URL params:', e);
     }
+  }, []);
+
+  // Listen for PWA update events without blocking browser confirm()
+  useEffect(() => {
+    const handlePwaUpdate = (ev: Event) => {
+      const customEv = ev as CustomEvent<{ updateSW?: (reloadPage?: boolean) => Promise<void> }>;
+      setConfirmDialog({
+        title: 'Có phiên bản mới',
+        message: 'Ứng dụng vừa có bản cập nhật mới. Tải lại ngay để sử dụng các cải tiến mới nhất?',
+        confirmLabel: 'Cập nhật ngay',
+        onConfirm: async () => {
+          setConfirmDialog(null);
+          await customEv.detail?.updateSW?.(true);
+        }
+      });
+    };
+    window.addEventListener('pwa-update-available', handlePwaUpdate);
+    return () => window.removeEventListener('pwa-update-available', handlePwaUpdate);
   }, []);
 
   // Derived Values
@@ -239,6 +395,94 @@ export default function App() {
     return Array.from(new Set(list)).filter(v => v <= 1000000000);
   };
 
+  const normalizeViText = (text: string) =>
+    text
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .toLowerCase();
+
+  // Smart Description Suggestions learned from frequent & recent transaction history
+  const baseDescriptionSuggestions = useMemo(() => {
+    const now = Date.now();
+    const map = new Map<string, { label: string; score: number; lastTs: number }>();
+
+    transactions.forEach((t) => {
+      if (t.type !== qaType) return;
+      if (t.splitType === SplitType.MEO_PAID) return;
+      const clean = (t.description || '').trim().replace(/\s+/g, ' ');
+      if (!clean || clean.length > 42) return;
+
+      const lower = clean.toLowerCase();
+      if (
+        lower.startsWith('mèo chuyển') ||
+        lower.startsWith('chốt sổ') ||
+        lower.startsWith('nạp quỹ') ||
+        lower.startsWith('quyết toán')
+      ) {
+        return;
+      }
+
+      const ts = new Date(t.date).getTime() || 0;
+      const ageDays = Math.max(0, (now - ts) / 86400000);
+      const recencyWeight = ageDays <= 7 ? 2.4 : ageDays <= 30 ? 1.6 : 1.0;
+
+      const existing = map.get(lower);
+      if (existing) {
+        existing.score += recencyWeight;
+        if (ts >= existing.lastTs) {
+          existing.lastTs = ts;
+          existing.label = clean;
+        }
+      } else {
+        map.set(lower, { label: clean, score: recencyWeight, lastTs: ts });
+      }
+    });
+
+    const ranked = Array.from(map.values())
+      .sort((a, b) => b.score - a.score || b.lastTs - a.lastTs)
+      .map((item) => item.label);
+
+    if (ranked.length < 3) {
+      const defaults =
+        qaType === TransactionType.INCOME
+          ? ['Lương', 'Thưởng', 'Doanh thu shop', 'Hoàn tiền']
+          : ['Cà phê', 'Ăn sáng', 'Ăn trưa', 'Đi chợ', 'Đổ xăng'];
+      defaults.forEach((def) => {
+        if (!ranked.some((r) => r.toLowerCase() === def.toLowerCase())) {
+          ranked.push(def);
+        }
+      });
+    }
+
+    return ranked.slice(0, 10);
+  }, [transactions, qaType]);
+
+  const visibleDescriptionSuggestions = useMemo(() => {
+    const query = normalizeViText(qaDesc);
+    if (!query) return baseDescriptionSuggestions;
+
+    const exactOrPrefix: string[] = [];
+    const contains: string[] = [];
+    const others: string[] = [];
+
+    baseDescriptionSuggestions.forEach((label) => {
+      const normLabel = normalizeViText(label);
+      if (normLabel.startsWith(query)) {
+        exactOrPrefix.push(label);
+      } else if (normLabel.includes(query)) {
+        contains.push(label);
+      } else {
+        others.push(label);
+      }
+    });
+
+    return [...exactOrPrefix, ...contains, ...others];
+  }, [baseDescriptionSuggestions, qaDesc]);
+
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(amount);
   };
@@ -272,9 +516,10 @@ export default function App() {
     try {
         await supabaseService.updateAccountBalance(id, newBalance);
         setAccounts(prev => prev.map(acc => acc.id === id ? { ...acc, balance: newBalance } : acc));
+        showToast('Đã cập nhật số dư ví', 'success');
     } catch (error) {
         console.error("Error updating balance", error);
-        alert("Có lỗi khi cập nhật số dư!");
+        showToast('Có lỗi khi cập nhật số dư!', 'error');
     }
   };
 
@@ -283,7 +528,7 @@ export default function App() {
     if (!tx) return;
 
     if (tx.isSettled && tx.type !== TransactionType.SETTLEMENT && tx.type !== TransactionType.INCOME) {
-        alert('Giao dịch này đã được quyết toán. Vui lòng xoá Hoá đơn thanh toán tương ứng trước.');
+        showToast('Giao dịch này đã quyết toán. Vui lòng xoá Hoá đơn thanh toán trước.', 'error');
         return;
     }
 
@@ -334,16 +579,17 @@ export default function App() {
             const update = updates.find(u => u.id === acc.id);
             return update ? { ...acc, balance: update.amount } : acc;
         }));
+        showToast('Đã xoá giao dịch và hoàn lại số dư', 'success');
     } catch (error) {
         console.error("Error deleting transaction", error);
-        alert("Có lỗi khi xoá giao dịch!");
+        showToast('Có lỗi khi xoá giao dịch!', 'error');
     }
     setDeletingTx(null);
   };
 
   const handleEditTransaction = (tx: Transaction) => {
     setEditingTx(tx);
-    setEditAmount(tx.amount.toString());
+    setEditAmount(formatNumberInput(tx.amount.toString()));
     setEditDesc(tx.description);
     setEditDate(new Date(tx.date));
   };
@@ -353,7 +599,7 @@ export default function App() {
     
     const newAmount = parseSmartAmount(editAmount);
     if (newAmount <= 0 || !editDesc.trim()) {
-        alert("Vui lòng nhập đầy đủ thông tin hợp lệ!");
+        showToast('Vui lòng nhập đầy đủ số tiền và nội dung hợp lệ!', 'error');
         return;
     }
 
@@ -374,7 +620,7 @@ export default function App() {
         }
         updates.push({ id: accountId, amount: newBalance });
     } else if (amountDiff !== 0 && type === TransactionType.TRANSFER) {
-        alert("Không hỗ trợ sửa số tiền chuyển khoản. Vui lòng xoá và tạo lại.");
+        showToast('Không hỗ trợ sửa số tiền chuyển khoản. Hãy xoá và tạo lại.', 'error');
         return;
     }
 
@@ -399,47 +645,54 @@ export default function App() {
             }));
         }
         setEditingTx(null);
+        showToast('Đã lưu thay đổi giao dịch', 'success');
     } catch (error) {
         console.error("Error updating transaction", error);
-        alert("Có lỗi khi cập nhật giao dịch!");
+        showToast('Có lỗi khi cập nhật giao dịch!', 'error');
     }
   };
 
-  // Mèo nạp quỹ 300k
-  const handleMeoDeposit = async () => {
+  // Mèo nạp quỹ 300k với Confirm Sheet chuẩn Apple
+  const handleMeoDeposit = () => {
     const AMOUNT = 300000;
     const mbAcc = accounts.find(a => a.id === AccountType.MB);
     if (!mbAcc) {
-        alert("Không tìm thấy ví MB Bank!");
+        showToast('Không tìm thấy ví MB Bank!', 'error');
         return;
     }
 
-    if (!window.confirm("Xác nhận Mèo nạp quỹ 300.000đ vào MB Bank?")) return;
-
-    const newTx: Transaction = {
-        id: Date.now().toString(),
-        date: new Date().toISOString(),
-        description: "Mèo đóng quỹ",
-        amount: AMOUNT,
-        accountId: AccountType.MB,
-        splitType: SplitType.MEO_PAID,
-        type: TransactionType.INCOME,
-        isSettled: false
-    };
-
-    const newBalance = mbAcc.balance + AMOUNT;
-
-    try {
-        await Promise.all([
+    setConfirmDialog({
+      title: 'Nạp quỹ 300.000đ?',
+      message: `Xác nhận ${MEO_NAME} nạp quỹ 300.000đ vào ví MB Bank.`,
+      confirmLabel: 'Xác nhận nạp',
+      onConfirm: async () => {
+        const newTx: Transaction = {
+          id: Date.now().toString(),
+          date: new Date().toISOString(),
+          description: 'Mèo đóng quỹ',
+          amount: AMOUNT,
+          accountId: AccountType.MB,
+          splitType: SplitType.MEO_PAID,
+          type: TransactionType.INCOME,
+          isSettled: false
+        };
+        const newBalance = mbAcc.balance + AMOUNT;
+        try {
+          await Promise.all([
             supabaseService.addTransaction(newTx),
             supabaseService.updateAccountBalance(AccountType.MB, newBalance)
-        ]);
-        setTransactions(prev => [newTx, ...prev]);
-        setAccounts(prev => prev.map(a => a.id === AccountType.MB ? {...a, balance: newBalance} : a));
-    } catch (e) {
-        console.error("Lỗi nạp quỹ", e);
-        alert("Lỗi kết nối khi nạp quỹ.");
-    }
+          ]);
+          setTransactions(prev => [newTx, ...prev]);
+          setAccounts(prev => prev.map(a => a.id === AccountType.MB ? { ...a, balance: newBalance } : a));
+          setConfirmDialog(null);
+          showToast('Đã nạp 300.000đ vào MB Bank', 'success');
+        } catch (e) {
+          console.error('Lỗi nạp quỹ', e);
+          setConfirmDialog(null);
+          showToast('Lỗi kết nối khi nạp quỹ.', 'error');
+        }
+      }
+    });
   };
 
   const handleQuickAdd = async () => {
@@ -488,9 +741,10 @@ export default function App() {
         setQaAmount('');
         setQaSplit(SplitType.SHARED);
         setQaDate(new Date());
+        showToast(qaType === TransactionType.INCOME ? 'Đã lưu khoản thu nhập' : 'Đã lưu giao dịch chi tiêu', 'success');
     } catch (error) {
         console.error("Error adding transaction", error);
-        alert("Lỗi kết nối. Vui lòng thử lại.");
+        showToast('Lỗi kết nối. Vui lòng thử lại.', 'error');
     }
   };
 
@@ -535,9 +789,10 @@ export default function App() {
 
         setTransferAmount('');
         setShowTransfer(false);
+        showToast('Đã chuyển tiền nội bộ giữa 2 ví', 'success');
     } catch (error) {
         console.error("Error transferring", error);
-        alert("Lỗi chuyển tiền.");
+        showToast('Lỗi chuyển tiền.', 'error');
     }
   };
 
@@ -545,17 +800,19 @@ export default function App() {
     amount: number;
     description: string;
     account: AccountType;
-    splitType: SplitType;
-    date: Date;
+    splitType?: SplitType;
+    date?: Date;
   }) => {
     try {
+      const safeDate = data.date instanceof Date ? data.date : new Date();
+      const safeSplit = data.splitType || SplitType.ME_ONLY;
       const newTx: Transaction = {
         id: 'qr-' + Date.now().toString(),
-        date: data.date.toISOString(),
+        date: safeDate.toISOString(),
         description: data.description,
         amount: data.amount,
         accountId: data.account,
-        splitType: data.splitType,
+        splitType: safeSplit,
         type: TransactionType.EXPENSE,
         isSettled: false
       };
@@ -563,15 +820,17 @@ export default function App() {
       const targetAcc = accounts.find(a => a.id === data.account);
       if (targetAcc) {
         let newBal = targetAcc.balance;
-        if (data.splitType !== SplitType.MEO_PAID) {
+        if (safeSplit !== SplitType.MEO_PAID) {
           newBal -= data.amount;
         }
         await supabaseService.updateAccountBalance(data.account, newBal);
         setAccounts(prev => prev.map(a => a.id === data.account ? { ...a, balance: newBal } : a));
       }
       setTransactions(prev => [newTx, ...prev]);
+      showToast('Đã ghi nhận giao dịch QR vào sổ', 'success');
     } catch (err) {
       console.error("Error logging QR transfer:", err);
+      showToast('Không thể ghi nhận giao dịch QR.', 'error');
     }
   };
 
@@ -645,9 +904,10 @@ export default function App() {
         });
 
         setShowBill(false);
+        showToast('Đã quyết toán hoá đơn thành công', 'success');
     } catch (error) {
         console.error("Error settling debts", error);
-        alert("Lỗi khi quyết toán.");
+        showToast('Lỗi khi quyết toán.', 'error');
     }
   };
 
@@ -658,6 +918,86 @@ export default function App() {
         date: settlementTx.date,
         totalPaid: settlementTx.amount
     });
+  };
+
+  // Auto-backup snapshot to localStorage on data change (Zero data loss guarantee)
+  useEffect(() => {
+    if (accounts.length > 0 && transactions.length > 0) {
+      try {
+        const snapshot = {
+          version: '1.0',
+          appName: 'Me & Mèo Finance',
+          exportedAt: new Date().toISOString(),
+          summary: {
+            totalAccounts: accounts.length,
+            totalTransactions: transactions.length,
+            totalBalance: totalBalance,
+            totalProducts: products.length,
+            totalCombos: combos.length,
+            totalOrders: orders.length,
+            totalFinances: shopFinances.length
+          },
+          data: {
+            accounts,
+            transactions,
+            products,
+            combos,
+            orders,
+            shopFinances
+          }
+        };
+        localStorage.setItem('meo_finance_latest_backup', JSON.stringify(snapshot));
+        localStorage.setItem('meo_finance_latest_backup_time', new Date().toISOString());
+      } catch (e) {
+        // Ignore quota limits
+      }
+    }
+  }, [accounts, transactions, products, orders]);
+
+  // Handle Restore Data from JSON Backup
+  const handleRestoreData = async (restoredData: {
+    accounts: Account[];
+    transactions: Transaction[];
+    products: ShopProduct[];
+    combos: any[];
+    orders: ShopOrder[];
+    shopFinances: any[];
+  }, mode: 'replace' | 'merge') => {
+    try {
+      await supabaseService.restoreBackupToDatabase(restoredData, mode);
+
+      if (mode === 'replace') {
+        const cleanAccounts = (restoredData.accounts || []).filter(a => a.id !== AccountType.TET_SAVING);
+        if (cleanAccounts.length > 0) {
+          setAccounts(cleanAccounts);
+        }
+        setTransactions(restoredData.transactions || []);
+        setProducts(restoredData.products || []);
+        setCombos(restoredData.combos || []);
+        setOrders(restoredData.orders || []);
+        setShopFinances(restoredData.shopFinances || []);
+      } else {
+        // Merge mode: Add records that don't exist yet
+        const existingTxIds = new Set(transactions.map(t => t.id));
+        const newTxs = (restoredData.transactions || []).filter(t => !existingTxIds.has(t.id));
+        setTransactions(prev => [...newTxs, ...prev]);
+
+        const existingProductIds = new Set(products.map(p => p.id));
+        const newProducts = (restoredData.products || []).filter(p => !existingProductIds.has(p.id));
+        setProducts(prev => [...prev, ...newProducts]);
+
+        const existingOrderIds = new Set(orders.map(o => o.id));
+        const newOrders = (restoredData.orders || []).filter(o => !existingOrderIds.has(o.id));
+        setOrders(prev => [...newOrders, ...prev]);
+
+        const existingFinanceIds = new Set(shopFinances.map(f => f.id));
+        const newFinances = (restoredData.shopFinances || []).filter(f => !existingFinanceIds.has(f.id));
+        setShopFinances(prev => [...prev, ...newFinances]);
+      }
+    } catch (err) {
+      console.error("Error during restore:", err);
+      throw err;
+    }
   };
 
   // --- RENDERS ---
@@ -674,43 +1014,49 @@ export default function App() {
           <div className="absolute top-0 right-0 w-64 h-64 bg-gradient-to-bl from-black/[0.02] to-transparent rounded-full -mr-20 -mt-20 pointer-events-none"></div>
           
           <div className="relative z-10">
-            <div className="flex justify-between items-start mb-5">
-              <div>
-                <p className="text-[11px] font-semibold text-[#86868b] uppercase tracking-widest mb-1.5">Tổng tài sản</p>
-                <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-[#1d1d1f] tabular-nums">{formatCurrency(totalBalance)}</h1>
-              </div>
-              <div className="flex items-center gap-2">
+            <div className="flex justify-between items-center gap-2 mb-2">
+              <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-widest">Tổng tài sản</p>
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button 
                   onClick={() => setShowQRScanner(true)}
-                  className="h-10 px-3.5 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] border border-black/[0.05] flex items-center gap-1.5 text-[#1d1d1f] active:scale-95 transition-all text-xs font-semibold shadow-sm"
+                  className="h-[38px] px-3 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] border border-black/[0.05] flex items-center gap-1.5 text-[#1d1d1f] active:scale-95 transition-all text-xs font-semibold shadow-sm whitespace-nowrap"
                   title="Quét mã QR để chuyển tiền"
                 >
-                  <span className="material-symbols-rounded text-lg text-[#0071e3]">qr_code_scanner</span>
+                  <span className="material-symbols-rounded text-base text-[#0071e3]">qr_code_scanner</span>
                   <span>Quét QR</span>
                 </button>
                 <button 
                   onClick={() => setShowBill(true)}
-                  className="w-10 h-10 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] border border-black/[0.05] flex items-center justify-center text-[#1d1d1f] active:scale-95 transition-all shadow-sm"
+                  className="w-[38px] h-[38px] rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] border border-black/[0.05] flex items-center justify-center text-[#1d1d1f] active:scale-95 transition-all shadow-sm shrink-0"
                   title="Xem hoá đơn quyết toán"
                 >
-                  <span className="material-symbols-rounded text-lg">receipt_long</span>
+                  <span className="material-symbols-rounded text-base">receipt_long</span>
+                </button>
+                <button 
+                  onClick={() => setShowBackupModal(true)}
+                  className="w-[38px] h-[38px] rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] border border-black/[0.05] flex items-center justify-center text-[#1d1d1f] active:scale-95 transition-all shadow-sm shrink-0"
+                  title="Sao lưu & Phục hồi dữ liệu (JSON)"
+                >
+                  <span className="material-symbols-rounded text-base text-[#34c759]">cloud_sync</span>
                 </button>
               </div>
             </div>
 
+            <h1 className="text-[32px] leading-tight sm:text-4xl font-semibold tracking-tight text-[#1d1d1f] tabular-nums mb-5">{formatCurrency(totalBalance)}</h1>
+
             {/* Mèo Debt / Credit Status Bar */}
-            <div className="bg-[#f5f5f7] rounded-2xl p-3.5 border border-black/[0.04] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
+            <div className="bg-[#f5f5f7] rounded-2xl p-3 border border-black/[0.04] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
                 <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
                   isCredit ? 'bg-[#34c759]/15 text-[#34c759]' : 'bg-[#ff9500]/15 text-[#ff9500]'
                 }`}>
                   <span className="material-symbols-rounded text-base">{isCredit ? 'account_balance_wallet' : 'person'}</span>
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[10px] uppercase font-semibold text-[#86868b] tracking-wider">
+                  <p className="text-[11px] uppercase font-semibold text-[#6e6e73] tracking-wider whitespace-nowrap">
                     {isCredit ? 'Mèo có dư' : 'Mèo đang nợ'}
                   </p>
-                  <p className="text-sm font-semibold tracking-tight text-[#1d1d1f] truncate tabular-nums">
+                  <p className="text-sm font-semibold tracking-tight text-[#1d1d1f] tabular-nums whitespace-nowrap">
                     {formatCurrency(Math.abs(meoDebt))}
                   </p>
                 </div>
@@ -720,14 +1066,14 @@ export default function App() {
               <div className="flex items-center gap-1.5 shrink-0">
                 <button 
                   onClick={handleMeoDeposit}
-                  className="px-3 py-1.5 rounded-full text-xs font-medium bg-white hover:bg-black/5 active:scale-95 text-[#1d1d1f] transition-all flex items-center gap-1 border border-black/[0.06] shadow-sm"
+                  className="px-2.5 py-2 rounded-full text-xs font-medium bg-white hover:bg-black/5 active:scale-95 text-[#1d1d1f] transition-all flex items-center gap-1 border border-black/[0.06] shadow-sm whitespace-nowrap"
                 >
                   <span className="material-symbols-rounded text-sm text-[#0071e3]">add</span>
                   300k
                 </button>
                 <button 
                   onClick={() => setShowBill(true)}
-                  className="px-3.5 py-1.5 rounded-full text-xs font-medium bg-[#1d1d1f] hover:bg-black active:scale-95 text-white transition-all shadow-sm"
+                  className="px-3 py-2 rounded-full text-xs font-medium bg-[#1d1d1f] hover:bg-black active:scale-95 text-white transition-all shadow-sm whitespace-nowrap"
                 >
                   Chốt sổ
                 </button>
@@ -792,7 +1138,7 @@ export default function App() {
 
           {/* Smart Amount Suggestions Chips */}
           <div className="mb-5">
-            <p className="text-[10px] text-center font-semibold text-[#86868b] uppercase tracking-wider mb-1.5">
+            <p className="text-[11px] text-center font-semibold text-[#6e6e73] uppercase tracking-wider mb-1.5">
               Gợi ý số tiền nhanh
             </p>
             <div className="flex items-center justify-center gap-1.5 overflow-x-auto no-scrollbar py-1 px-1 flex-wrap">
@@ -801,7 +1147,7 @@ export default function App() {
                   key={sugg}
                   type="button"
                   onClick={() => setQaAmount(formatNumberInput(sugg.toString()))}
-                  className={`px-3 py-1 rounded-full text-xs font-semibold transition-all active:scale-95 border ${
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all active:scale-95 border ${
                     parseSmartAmount(qaAmount) === sugg
                       ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-sm'
                       : 'bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#1d1d1f] border-black/[0.04]'
@@ -815,21 +1161,55 @@ export default function App() {
 
           {/* Input Details */}
           <div className="space-y-3 mb-5">
-            {/* Description Row */}
-            <div className="bg-[#f5f5f7] rounded-2xl px-4 py-3 flex items-center gap-2.5 border border-black/[0.03]">
-              <span className="material-symbols-rounded text-[#86868b] text-base">edit_note</span>
-              <input 
-                type="text" 
-                value={qaDesc}
-                onChange={(e) => setQaDesc(e.target.value)}
-                placeholder={qaType === TransactionType.INCOME ? "Nguồn thu nhập (Lương, thưởng...)" : "Nội dung chi tiêu (Cà phê, đi chợ...)"}
-                className="w-full text-sm font-medium text-[#1d1d1f] placeholder-[#86868b]/60 outline-none bg-transparent"
-              />
+            {/* Description Row + Horizontal Smart Suggestions Strip */}
+            <div className="space-y-2">
+              <div className="bg-[#f5f5f7] rounded-2xl px-4 py-2.5 flex items-center gap-2.5 border border-black/[0.03] focus-within:border-[#0071e3]/40 focus-within:bg-white transition-colors">
+                <span className="material-symbols-rounded text-[#6e6e73] text-base shrink-0">edit_note</span>
+                <input 
+                  type="text" 
+                  value={qaDesc}
+                  onChange={(e) => setQaDesc(e.target.value)}
+                  placeholder={qaType === TransactionType.INCOME ? "Nguồn thu nhập (Lương, thưởng...)" : "Nội dung chi tiêu (Cà phê, đi chợ...)"}
+                  className="w-full text-sm font-medium text-[#1d1d1f] placeholder-[#6e6e73]/70 outline-none bg-transparent py-0.5"
+                />
+                {qaDesc && (
+                  <button
+                    type="button"
+                    onClick={() => setQaDesc('')}
+                    aria-label="Xoá nội dung"
+                    className="w-7 h-7 rounded-full bg-black/[0.06] hover:bg-black/10 active:scale-90 flex items-center justify-center text-[#6e6e73] shrink-0 transition-all"
+                  >
+                    <span className="material-symbols-rounded text-sm">close</span>
+                  </button>
+                )}
+              </div>
+
+              {visibleDescriptionSuggestions.length > 0 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-0.5">
+                  {visibleDescriptionSuggestions.map((label) => {
+                    const isSelected = qaDesc.trim().toLowerCase() === label.toLowerCase();
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() => setQaDesc(label)}
+                        className={`whitespace-nowrap shrink-0 min-h-[36px] px-3.5 py-1.5 rounded-full text-xs font-medium transition-all active:scale-95 border ${
+                          isSelected
+                            ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-xs'
+                            : 'bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#1d1d1f] border-black/[0.05]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Date Picker Row */}
             <div className="bg-[#f5f5f7] rounded-2xl px-4 py-3 flex items-center gap-2.5 border border-black/[0.03]">
-              <span className="material-symbols-rounded text-[#86868b] text-base">calendar_today</span>
+              <span className="material-symbols-rounded text-[#6e6e73] text-base">calendar_today</span>
               <DatePicker 
                 selected={qaDate} 
                 onChange={(date: Date | null) => date && setQaDate(date)} 
@@ -843,7 +1223,7 @@ export default function App() {
 
             {/* Wallet Selection Capsules */}
             <div>
-              <p className="text-[10px] font-semibold text-[#86868b] uppercase tracking-wider mb-2 px-1">Ví thanh toán</p>
+              <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider mb-2 px-1">Ví thanh toán</p>
               <div className="grid grid-cols-3 gap-2">
                 {[AccountType.MB, AccountType.TCB, AccountType.CASH].map(type => {
                   const acc = accounts.find(a => a.id === type);
@@ -853,7 +1233,7 @@ export default function App() {
                     <button
                       key={acc.id}
                       onClick={() => setQaAccount(acc.id as AccountType)}
-                      className={`py-2 px-2.5 rounded-xl text-xs font-medium transition-all active:scale-[0.98] border text-center truncate ${
+                      className={`min-h-[40px] py-2 px-2.5 rounded-xl text-xs font-medium transition-all active:scale-[0.98] border text-center truncate ${
                         isSelected 
                           ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-sm' 
                           : 'bg-[#f5f5f7] text-[#1d1d1f] border-transparent hover:border-black/10'
@@ -869,7 +1249,7 @@ export default function App() {
             {/* Split Options - Only for Expense */}
             {qaType === TransactionType.EXPENSE && (
               <div className="pt-1">
-                <p className="text-[10px] font-semibold text-[#86868b] uppercase tracking-wider mb-2 px-1">Phân bổ chi phí</p>
+                <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider mb-2 px-1">Phân bổ chi phí</p>
                 <div className="grid grid-cols-2 gap-2">
                   {SPLIT_OPTIONS.map(opt => {
                     const isSelected = qaSplit === opt.id;
@@ -877,7 +1257,7 @@ export default function App() {
                       <button
                         key={opt.id}
                         onClick={() => setQaSplit(opt.id as SplitType)}
-                        className={`p-2.5 rounded-xl text-xs font-medium border text-left flex items-center gap-2 transition-all active:scale-[0.98] ${
+                        className={`min-h-[42px] p-2.5 rounded-xl text-xs font-medium border text-left flex items-center gap-2 transition-all active:scale-[0.98] ${
                           isSelected
                             ? 'bg-[#0071e3]/10 border-[#0071e3] text-[#0071e3] font-semibold'
                             : 'bg-[#f5f5f7] border-transparent text-[#1d1d1f] hover:border-black/10'
@@ -908,31 +1288,24 @@ export default function App() {
           </button>
         </div>
 
-        {/* My Wallets & Cards Section - Clean 2x2 Grid of all active accounts */}
+        {/* My Wallets & Cards Section - Clean 2x2 Grid without duplicate QR CTA */}
         <div>
           <div className="flex justify-between items-center mb-3.5 px-1">
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#86868b]">Tài chính cá nhân</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73]">Tài chính cá nhân</p>
               <h3 className="text-base font-semibold text-[#1d1d1f]">Ví & Thẻ của tôi</h3>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2">
               <button 
                 onClick={() => setShowApplePayGuide(true)}
-                className="text-xs font-semibold text-[#1d1d1f] bg-black/[0.05] hover:bg-black/10 active:scale-95 px-2.5 py-1.5 rounded-full flex items-center gap-1 transition-all"
+                className="min-h-[38px] text-xs font-semibold text-[#1d1d1f] bg-black/[0.05] hover:bg-black/10 active:scale-95 px-3 py-1.5 rounded-full flex items-center gap-1 transition-all"
                 title="Tự động hóa Apple Pay qua Phím tắt iOS"
               >
                 <span> Pay</span>
               </button>
               <button 
-                onClick={() => setShowQRScanner(true)}
-                className="text-xs font-semibold text-[#0071e3] bg-[#0071e3]/10 hover:bg-[#0071e3]/15 active:scale-95 px-3 py-1.5 rounded-full flex items-center gap-1 transition-all"
-              >
-                <span className="material-symbols-rounded text-base">qr_code_scanner</span>
-                Quét QR
-              </button>
-              <button 
                 onClick={() => setShowTransfer(true)}
-                className="text-xs font-medium text-[#1d1d1f] bg-white border border-black/[0.08] active:bg-[#f5f5f7] px-3.5 py-1.5 rounded-full flex items-center gap-1 transition-all active:scale-95 shadow-sm"
+                className="min-h-[38px] text-xs font-medium text-[#1d1d1f] bg-white border border-black/[0.08] active:bg-[#f5f5f7] px-3.5 py-1.5 rounded-full flex items-center gap-1 transition-all active:scale-95 shadow-sm"
               >
                 <span className="material-symbols-rounded text-base">swap_horiz</span>
                 Chuyển ví
@@ -951,34 +1324,74 @@ export default function App() {
     );
   };
 
-  // HISTORY SCREEN (Apple Wallet Feed)
+  // HISTORY SCREEN (Apple Wallet Feed with Search, Wallet & Date Range Filters)
   const renderHistory = () => {
+    const query = historySearch.trim().toLowerCase();
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const sevenDaysAgo = startOfToday - 6 * 24 * 60 * 60 * 1000;
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+
     const filteredTransactions = transactions.filter(t => {
+      // 1. Segment filter (Mèo / Tôi / Hoá đơn)
+      let matchesSegment = true;
       if (historyFilter === 'BILL') {
-        return t.type === TransactionType.SETTLEMENT;
-      }
-      if (historyFilter === 'ME') {
-        return (
+        matchesSegment = t.type === TransactionType.SETTLEMENT;
+      } else if (historyFilter === 'ME') {
+        matchesSegment = (
           (t.splitType === SplitType.ME_ONLY || t.splitType === SplitType.SHARED || t.type === TransactionType.TRANSFER || t.type === TransactionType.INCOME) && 
           t.type !== TransactionType.SETTLEMENT
         );
-      }
-      if (historyFilter === 'MEO') {
-        return (
+      } else if (historyFilter === 'MEO') {
+        matchesSegment = (
           (t.splitType === SplitType.SHARED || t.splitType === SplitType.MEO_ONLY || t.splitType === SplitType.MEO_PAID) && 
           t.type !== TransactionType.SETTLEMENT
         );
       }
+      if (!matchesSegment) return false;
+
+      // 2. Wallet filter
+      if (historyWalletFilter !== 'ALL') {
+        if (t.accountId !== historyWalletFilter && t.toAccountId !== historyWalletFilter) {
+          return false;
+        }
+      }
+
+      // 3. Date range filter
+      const txTime = new Date(t.date).getTime();
+      if (historyDatePreset === 'TODAY') {
+        if (txTime < startOfToday) return false;
+      } else if (historyDatePreset === '7D') {
+        if (txTime < sevenDaysAgo) return false;
+      } else if (historyDatePreset === 'MONTH') {
+        if (txTime < startOfMonth) return false;
+      } else if (historyDatePreset === 'CUSTOM') {
+        if (historyStartDate) {
+          const sTime = new Date(historyStartDate.getFullYear(), historyStartDate.getMonth(), historyStartDate.getDate()).getTime();
+          if (txTime < sTime) return false;
+        }
+        if (historyEndDate) {
+          const eTime = new Date(historyEndDate.getFullYear(), historyEndDate.getMonth(), historyEndDate.getDate(), 23, 59, 59, 999).getTime();
+          if (txTime > eTime) return false;
+        }
+      }
+
+      // 4. Keyword search
+      if (query) {
+        const descMatch = t.description.toLowerCase().includes(query);
+        const accName = accounts.find(a => a.id === t.accountId)?.name.toLowerCase() || '';
+        const accMatch = accName.includes(query);
+        if (!descMatch && !accMatch) return false;
+      }
+
       return true;
     });
 
     const groupedTxs = groupTransactionsByDate(filteredTransactions);
     const sortedDates = Object.keys(groupedTxs).sort((a, b) => {
-      if (a === 'Hôm nay') return -1;
-      if (b === 'Hôm nay') return 1;
-      if (a === 'Hôm qua') return -1;
-      if (b === 'Hôm qua') return 1;
-      return new Date(b.split('/').reverse().join('-')).getTime() - new Date(a.split('/').reverse().join('-')).getTime();
+      const maxA = Math.max(...groupedTxs[a].map(t => new Date(t.date).getTime()));
+      const maxB = Math.max(...groupedTxs[b].map(t => new Date(t.date).getTime()));
+      return maxB - maxA;
     });
 
     const totalIn = filteredTransactions
@@ -989,13 +1402,24 @@ export default function App() {
       .filter(t => t.type === TransactionType.EXPENSE && t.splitType !== SplitType.MEO_PAID)
       .reduce((sum, t) => sum + (t.splitType === SplitType.SHARED ? t.amount / 2 : t.amount), 0);
 
+    const hasActiveExtraFilters = Boolean(query) || historyWalletFilter !== 'ALL' || historyDatePreset !== 'ALL';
+
     return (
-      <div className="pb-28 pt-2 space-y-5">
+      <div className="pb-28 pt-2 space-y-4">
         {/* Header & Segment Filter */}
         <div className="flex items-center justify-between px-1">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#86868b]">Lịch sử giao dịch</p>
-            <h2 className="text-2xl font-semibold tracking-tight text-[#1d1d1f]">Dòng tiền</h2>
+          <div className="flex items-center gap-2.5">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73]">Lịch sử giao dịch</p>
+              <h2 className="text-2xl font-semibold tracking-tight text-[#1d1d1f]">Dòng tiền</h2>
+            </div>
+            <button
+              onClick={() => setShowBackupModal(true)}
+              className="w-9 h-9 rounded-full bg-white border border-black/[0.08] flex items-center justify-center text-[#34c759] hover:bg-[#f5f5f7] active:scale-95 shadow-xs transition-all"
+              title="Sao lưu & Phục hồi dữ liệu (JSON)"
+            >
+              <span className="material-symbols-rounded text-base">cloud_sync</span>
+            </button>
           </div>
           
           <div className="flex bg-[#e5e5ea] p-1 rounded-full">
@@ -1003,10 +1427,10 @@ export default function App() {
               <button 
                 key={filter}
                 onClick={() => setHistoryFilter(filter)}
-                className={`px-3 py-1 rounded-full text-xs font-semibold transition-all ${
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all ${
                   historyFilter === filter 
                     ? 'bg-white text-[#1d1d1f] shadow-sm' 
-                    : 'text-[#86868b] hover:text-[#1d1d1f]'
+                    : 'text-[#6e6e73] hover:text-[#1d1d1f]'
                 }`}
               >
                 {filter === 'MEO' ? 'Mèo' : filter === 'ME' ? 'Tôi' : 'Hoá đơn'}
@@ -1015,38 +1439,169 @@ export default function App() {
           </div>
         </div>
 
-        {/* Minimalist Summary Pills */}
+        {/* Search & Multi-Filters Card */}
+        <div className="bg-white rounded-3xl p-3.5 border border-black/[0.05] shadow-[0_2px_16px_rgba(0,0,0,0.02)] space-y-2.5">
+          {/* Search Input */}
+          <div className="bg-[#f5f5f7] rounded-2xl px-3.5 py-2.5 flex items-center gap-2 border border-black/[0.04]">
+            <span className="material-symbols-rounded text-[#6e6e73] text-lg">search</span>
+            <input
+              type="text"
+              value={historySearch}
+              onChange={(e) => setHistorySearch(e.target.value)}
+              placeholder="Tìm nội dung hoặc tên ví..."
+              className="w-full bg-transparent text-xs font-medium text-[#1d1d1f] placeholder-[#6e6e73]/70 outline-none"
+            />
+            {historySearch && (
+              <button
+                type="button"
+                onClick={() => setHistorySearch('')}
+                className="w-6 h-6 rounded-full bg-black/10 flex items-center justify-center text-[#1d1d1f] hover:bg-black/15"
+                title="Xoá tìm kiếm"
+              >
+                <span className="material-symbols-rounded text-sm">close</span>
+              </button>
+            )}
+          </div>
+
+          {/* Wallet Filter Chips */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <button
+              type="button"
+              onClick={() => setHistoryWalletFilter('ALL')}
+              className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
+                historyWalletFilter === 'ALL'
+                  ? 'bg-[#1d1d1f] text-white shadow-xs'
+                  : 'bg-[#f5f5f7] text-[#6e6e73] hover:text-[#1d1d1f]'
+              }`}
+            >
+              Tất cả ví
+            </button>
+            {accounts.map(acc => (
+              <button
+                key={acc.id}
+                type="button"
+                onClick={() => setHistoryWalletFilter(acc.id)}
+                className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
+                  historyWalletFilter === acc.id
+                    ? 'bg-[#0071e3] text-white shadow-xs'
+                    : 'bg-[#f5f5f7] text-[#6e6e73] hover:text-[#1d1d1f]'
+                }`}
+              >
+                {acc.name}
+              </button>
+            ))}
+          </div>
+
+          {/* Date Preset Chips */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {([
+              { id: 'ALL', label: 'Mọi lúc' },
+              { id: 'TODAY', label: 'Hôm nay' },
+              { id: '7D', label: '7 ngày' },
+              { id: 'MONTH', label: 'Tháng này' },
+              { id: 'CUSTOM', label: 'Tuỳ chọn' }
+            ] as const).map(preset => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => setHistoryDatePreset(preset.id)}
+                className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
+                  historyDatePreset === preset.id
+                    ? 'bg-[#1d1d1f] text-white shadow-xs'
+                    : 'bg-[#f5f5f7] text-[#6e6e73] hover:text-[#1d1d1f]'
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Custom Date Range Pickers */}
+          {historyDatePreset === 'CUSTOM' && (
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <div className="bg-[#f5f5f7] rounded-xl px-3 py-2 border border-black/[0.04]">
+                <p className="text-[11px] font-semibold text-[#6e6e73] mb-0.5">Từ ngày</p>
+                <DatePicker
+                  selected={historyStartDate}
+                  onChange={(d: Date | null) => setHistoryStartDate(d)}
+                  dateFormat="dd/MM/yyyy"
+                  locale={vi}
+                  formatWeekDay={formatShortWeekday}
+                  placeholderText="Chọn ngày"
+                  isClearable
+                  className="w-full text-xs font-semibold text-[#1d1d1f] bg-transparent outline-none cursor-pointer"
+                />
+              </div>
+              <div className="bg-[#f5f5f7] rounded-xl px-3 py-2 border border-black/[0.04]">
+                <p className="text-[11px] font-semibold text-[#6e6e73] mb-0.5">Đến ngày</p>
+                <DatePicker
+                  selected={historyEndDate}
+                  onChange={(d: Date | null) => setHistoryEndDate(d)}
+                  dateFormat="dd/MM/yyyy"
+                  locale={vi}
+                  formatWeekDay={formatShortWeekday}
+                  placeholderText="Chọn ngày"
+                  isClearable
+                  className="w-full text-xs font-semibold text-[#1d1d1f] bg-transparent outline-none cursor-pointer"
+                />
+              </div>
+            </div>
+          )}
+
+          {hasActiveExtraFilters && (
+            <div className="flex items-center justify-between pt-1 border-t border-black/[0.04] text-[11px] text-[#6e6e73]">
+              <span>Tìm thấy <strong className="text-[#1d1d1f] tabular-nums">{filteredTransactions.length}</strong> giao dịch</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setHistorySearch('');
+                  setHistoryWalletFilter('ALL');
+                  setHistoryDatePreset('ALL');
+                  setHistoryStartDate(null);
+                  setHistoryEndDate(null);
+                }}
+                className="font-semibold text-[#0071e3] hover:underline"
+              >
+                Đặt lại bộ lọc
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Minimalist Summary Cards */}
         <div className="grid grid-cols-2 gap-3">
           <div className="bg-white p-4 rounded-2xl border border-black/[0.05] shadow-[0_2px_12px_rgba(0,0,0,0.02)]">
             <div className="flex items-center gap-1.5 mb-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#34c759]"></span>
-              <p className="text-[11px] font-semibold text-[#86868b] uppercase tracking-wide">Tổng thu</p>
+              <span className="material-symbols-rounded text-sm text-[#34c759]">south_west</span>
+              <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wide">Tổng thu</p>
             </div>
-            <p className="text-lg font-semibold text-[#1d1d1f]">{formatShortCurrency(totalIn)}</p>
+            <p className="text-lg font-semibold text-[#1d1d1f] tabular-nums">{formatShortCurrency(totalIn)}</p>
           </div>
           <div className="bg-white p-4 rounded-2xl border border-black/[0.05] shadow-[0_2px_12px_rgba(0,0,0,0.02)]">
             <div className="flex items-center gap-1.5 mb-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#ff3b30]"></span>
-              <p className="text-[11px] font-semibold text-[#86868b] uppercase tracking-wide">Tổng chi</p>
+              <span className="material-symbols-rounded text-sm text-[#ff3b30]">north_east</span>
+              <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wide">Tổng chi</p>
             </div>
-            <p className="text-lg font-semibold text-[#1d1d1f]">{formatShortCurrency(totalOut)}</p>
+            <p className="text-lg font-semibold text-[#1d1d1f] tabular-nums">{formatShortCurrency(totalOut)}</p>
           </div>
         </div>
         
         {/* Transaction Grouped List */}
         {sortedDates.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 text-center">
-            <div className="w-16 h-16 rounded-full bg-black/[0.04] flex items-center justify-center text-[#86868b] mb-3">
+          <div className="flex flex-col items-center justify-center py-16 text-center">
+            <div className="w-16 h-16 rounded-full bg-black/[0.04] flex items-center justify-center text-[#6e6e73] mb-3">
               <span className="material-symbols-rounded text-2xl">receipt_long</span>
             </div>
-            <p className="text-sm font-semibold text-[#1d1d1f]">Không có giao dịch</p>
-            <p className="text-xs text-[#86868b] mt-1">Các giao dịch phát sinh sẽ hiển thị tại đây</p>
+            <p className="text-sm font-semibold text-[#1d1d1f]">Không tìm thấy giao dịch</p>
+            <p className="text-xs text-[#6e6e73] mt-1">
+              {hasActiveExtraFilters ? 'Thử thay đổi từ khoá hoặc bộ lọc bên trên' : 'Các giao dịch phát sinh sẽ hiển thị tại đây'}
+            </p>
           </div>
         ) : (
           <div className="space-y-5">
             {sortedDates.map(date => (
               <div key={date}>
-                <p className="text-[11px] font-semibold text-[#86868b] uppercase tracking-wider mb-2 px-2">
+                <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider mb-2 px-2">
                   {date}
                 </p>
 
@@ -1083,7 +1638,7 @@ export default function App() {
                             )}
                           </div>
                           
-                          <div className="flex items-center gap-1.5 text-[10px] text-[#86868b]">
+                          <div className="flex items-center gap-1.5 text-[11px] text-[#6e6e73]">
                             <span>{accounts.find(a => a.id === t.accountId)?.name}</span>
                             {isTransfer && t.toAccountId && (
                               <span>→ {accounts.find(a => a.id === t.toAccountId)?.name}</span>
@@ -1097,33 +1652,35 @@ export default function App() {
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
-                          <p className={`font-semibold text-xs tracking-tight ${
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <p className={`font-semibold text-xs tracking-tight tabular-nums ${
                             isSettlement ? 'text-[#5856d6]' :
                             isMeoPaid || isIncome ? 'text-[#34c759]' :
-                            isTransfer ? 'text-[#86868b]' :
+                            isTransfer ? 'text-[#6e6e73]' :
                             'text-[#1d1d1f]'
                           }`}>
                             {isMeoPaid || isSettlement || isIncome ? '+' : isTransfer ? '' : '-'}{formatShortCurrency(displayAmount)}
                           </p>
                           
                           {(!t.isSettled || t.type === TransactionType.SETTLEMENT || (t.type === TransactionType.INCOME && t.splitType === SplitType.MEO_PAID)) ? (
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center">
                               <button 
                                 onClick={(e) => { e.stopPropagation(); handleEditTransaction(t); }} 
-                                className="w-7 h-7 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#1d1d1f] hover:bg-black/[0.04] transition-colors"
+                                className="w-8 h-8 rounded-full flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] hover:bg-black/[0.04] transition-colors"
+                                title="Sửa giao dịch"
                               >
                                 <span className="material-symbols-rounded text-sm">edit</span>
                               </button>
                               <button 
                                 onClick={(e) => { e.stopPropagation(); handleDeleteTransaction(t.id); }} 
-                                className="w-7 h-7 rounded-full flex items-center justify-center text-[#86868b] hover:text-[#ff3b30] hover:bg-[#ff3b30]/10 transition-colors"
+                                className="w-8 h-8 rounded-full flex items-center justify-center text-[#6e6e73] hover:text-[#ff3b30] hover:bg-[#ff3b30]/10 transition-colors"
+                                title="Xoá giao dịch"
                               >
                                 <span className="material-symbols-rounded text-sm">delete</span>
                               </button>
                             </div>
                           ) : (
-                            <div className="w-6 h-6 flex items-center justify-center text-[#86868b]/40" title="Đã khoá">
+                            <div className="w-7 h-7 flex items-center justify-center text-[#6e6e73]/50" title="Đã khoá">
                               <span className="material-symbols-rounded text-xs">lock</span>
                             </div>
                           )}
@@ -1140,7 +1697,7 @@ export default function App() {
     );
   };
 
-  // SHOP SCREEN (Apple Store Manager aesthetic)
+  // SHOP SCREEN (Apple Store Manager aesthetic with Wallet Sync, Order Status & Stock Controls)
   const renderShop = () => {
     const activeFinances = shopFinances.filter(f => f.shopId === activeShop).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
     const shopIncome = activeFinances.filter(f => f.type === 'INCOME').reduce((s, f) => s + f.amount, 0);
@@ -1152,30 +1709,189 @@ export default function App() {
       'In ấn - Sản xuất', 'Tiền vận chuyển', 'Quảng cáo', 'Khác'
     ];
 
+    const ORDER_STATUSES = ['Chưa Gửi Hàng', 'Đang Giao', 'Hoàn Tất', 'Đã Huỷ'] as const;
+
+    const getOrderStatusBadgeStyle = (status: string) => {
+      switch (status) {
+        case 'Hoàn Tất':
+          return 'bg-[#34c759]/12 text-[#248a3d] border-[#34c759]/25';
+        case 'Đang Giao':
+          return 'bg-[#0071e3]/10 text-[#0071e3] border-[#0071e3]/25';
+        case 'Đã Huỷ':
+          return 'bg-[#ff3b30]/10 text-[#ff3b30] border-[#ff3b30]/25';
+        default:
+          return 'bg-[#ff9500]/12 text-[#b25e00] border-[#ff9500]/25';
+      }
+    };
+
+    const getOrderItemsSummary = (order: any) => {
+      try {
+        const parsed = JSON.parse(order.productId);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed
+            .map((item: any) => {
+              const prod = products.find(p => p.id === item.productId);
+              const name = prod?.name || 'Sản phẩm';
+              return `${item.qty || 1}× ${name}`;
+            })
+            .join(', ');
+        }
+      } catch {
+        // Fallback when productId is a plain product ID
+      }
+      const single = products.find(p => p.id === order.productId);
+      return single ? `${order.qty || 1}× ${single.name}` : `Số lượng: ${order.qty || 1}`;
+    };
+
     const handleAddFinance = async () => {
-      if (!finForm.amount || !finForm.desc) return alert('Vui lòng nhập đủ thông tin');
-      
+      const amountVal = parseSmartAmount(finForm.amount);
+      if (amountVal <= 0 || !finForm.desc.trim()) {
+        showToast('Vui lòng nhập số tiền và ghi chú hợp lệ', 'error');
+        return;
+      }
+
+      const targetAcc = accounts.find(a => a.id === finForm.accountId);
       const newFinance = {
         id: Date.now().toString(),
         shopId: activeShop,
         type: finForm.type as 'INCOME' | 'EXPENSE',
-        amount: parseSmartAmount(finForm.amount),
-        description: finForm.desc,
+        amount: amountVal,
+        description: finForm.desc.trim(),
         category: finForm.category,
-        date: finForm.date.toISOString()
+        date: finForm.date.toISOString(),
+        accountId: finForm.accountId
       };
-      
+
       try {
         setIsLoading(true);
-        await supabaseService.addShopFinance(newFinance);
+        const ops: Promise<any>[] = [supabaseService.addShopFinance(newFinance)];
+        let nextBalance: number | null = null;
+        if (targetAcc) {
+          nextBalance = finForm.type === 'INCOME' ? targetAcc.balance + amountVal : targetAcc.balance - amountVal;
+          ops.push(supabaseService.updateAccountBalance(targetAcc.id, nextBalance));
+        }
+
+        await Promise.all(ops);
         setShopFinances(prev => [newFinance, ...prev]);
-        setFinForm({ type: 'INCOME', amount: '', desc: '', category: 'Khác', date: new Date(), accountId: AccountType.MB });
+        if (targetAcc && nextBalance !== null) {
+          setAccounts(prev => prev.map(a => a.id === targetAcc.id ? { ...a, balance: nextBalance! } : a));
+        }
+        setFinForm({ type: 'INCOME', amount: '', desc: '', category: 'Khác', date: new Date(), accountId: finForm.accountId });
+        showToast(
+          targetAcc
+            ? `Đã lưu & ${finForm.type === 'INCOME' ? 'cộng vào' : 'trừ từ'} ${targetAcc.name}`
+            : 'Đã lưu giao dịch shop',
+          'success'
+        );
       } catch (error) {
         console.error("Error adding finance:", error);
-        alert("Lỗi khi thêm giao dịch");
+        showToast('Lỗi khi thêm giao dịch shop', 'error');
       } finally {
         setIsLoading(false);
       }
+    };
+
+    const handleDeleteShopFinance = (f: any) => {
+      const linkedAcc = f.accountId ? accounts.find(a => a.id === f.accountId) : null;
+      setConfirmDialog({
+        title: 'Xoá giao dịch shop?',
+        message: linkedAcc
+          ? `"${f.description}" sẽ bị xoá và hoàn lại ${formatCurrency(f.amount)} vào ${linkedAcc.name}.`
+          : `"${f.description}" sẽ bị xoá khỏi lịch sử shop.`,
+        confirmLabel: 'Xoá ngay',
+        destructive: true,
+        onConfirm: async () => {
+          try {
+            const ops: Promise<any>[] = [supabaseService.deleteShopFinance(f.id)];
+            let reversedBal: number | null = null;
+            if (linkedAcc) {
+              reversedBal = f.type === 'INCOME' ? linkedAcc.balance - f.amount : linkedAcc.balance + f.amount;
+              ops.push(supabaseService.updateAccountBalance(linkedAcc.id, reversedBal));
+            }
+            await Promise.all(ops);
+            setShopFinances(prev => prev.filter(x => x.id !== f.id));
+            if (linkedAcc && reversedBal !== null) {
+              setAccounts(prev => prev.map(a => a.id === linkedAcc.id ? { ...a, balance: reversedBal! } : a));
+            }
+            setConfirmDialog(null);
+            showToast('Đã xoá giao dịch shop', 'success');
+          } catch (e) {
+            setConfirmDialog(null);
+            showToast('Lỗi xoá giao dịch shop', 'error');
+          }
+        }
+      });
+    };
+
+    const handleUpdateOrderStatus = async (orderId: string, newStatus: string) => {
+      try {
+        await supabaseService.updateShopOrder(orderId, { status: newStatus });
+        setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: newStatus } : o));
+        showToast(`Đã cập nhật trạng thái: ${newStatus}`, 'success');
+      } catch (e) {
+        showToast('Không thể cập nhật trạng thái đơn hàng', 'error');
+      }
+    };
+
+    const handleDeleteOrder = (order: any) => {
+      setConfirmDialog({
+        title: 'Xoá đơn hàng?',
+        message: `Xoá đơn hàng của "${order.name}" (${formatCurrency(order.totalAmount || 0)})?`,
+        confirmLabel: 'Xoá đơn',
+        destructive: true,
+        onConfirm: async () => {
+          try {
+            await supabaseService.deleteShopOrder(order.id);
+            setOrders(prev => prev.filter(o => o.id !== order.id));
+            setConfirmDialog(null);
+            showToast('Đã xoá đơn hàng', 'success');
+          } catch (e) {
+            setConfirmDialog(null);
+            showToast('Lỗi xoá đơn hàng', 'error');
+          }
+        }
+      });
+    };
+
+    const handleAdjustProductStock = async (prod: any, delta: number) => {
+      const nextStock = Math.max(0, Number(prod.stock || 0) + delta);
+      if (nextStock === prod.stock) return;
+      try {
+        await supabaseService.updateShopProductStock(prod.id, nextStock);
+        setProducts(prev => prev.map(p => p.id === prod.id ? { ...p, stock: nextStock } : p));
+      } catch (e) {
+        showToast('Không thể cập nhật tồn kho', 'error');
+      }
+    };
+
+    const handleOpenEditProduct = (prod: any) => {
+      setEditingProduct(prod);
+      setEditProdForm({
+        name: prod.name || '',
+        originalPrice: formatNumberInput(String(prod.originalPrice || 0)),
+        sellingPrice: formatNumberInput(String(prod.sellingPrice || 0)),
+        stock: String(prod.stock ?? 0)
+      });
+    };
+
+    const handleDeleteProduct = (prod: any) => {
+      setConfirmDialog({
+        title: 'Xoá sản phẩm khỏi kho?',
+        message: `Sản phẩm "${prod.name}" sẽ bị xoá khỏi danh sách kho hàng.`,
+        confirmLabel: 'Xoá sản phẩm',
+        destructive: true,
+        onConfirm: async () => {
+          try {
+            await supabaseService.deleteShopProduct(prod.id);
+            setProducts(prev => prev.filter(p => p.id !== prod.id));
+            setConfirmDialog(null);
+            showToast('Đã xoá sản phẩm khỏi kho', 'success');
+          } catch (e) {
+            setConfirmDialog(null);
+            showToast('Lỗi xoá sản phẩm', 'error');
+          }
+        }
+      });
     };
 
     return (
@@ -1183,11 +1899,11 @@ export default function App() {
         {/* Shop Header */}
         <div className="flex items-center justify-between px-1">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#86868b]">Kinh doanh</p>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73]">Kinh doanh</p>
             <h2 className="text-2xl font-semibold tracking-tight text-[#1d1d1f]">Elank Studio</h2>
           </div>
           <div className="bg-white border border-black/[0.06] py-1.5 px-3 rounded-full text-xs font-medium text-[#1d1d1f] shadow-sm flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#34c759]"></span>
+            <span className="material-symbols-rounded text-sm text-[#34c759]">storefront</span>
             <span>Đang mở</span>
           </div>
         </div>
@@ -1198,10 +1914,10 @@ export default function App() {
             <button
               key={view}
               onClick={() => setShopView(view)}
-              className={`flex-1 py-1.5 rounded-full text-xs font-semibold transition-all ${
+              className={`flex-1 py-2 rounded-full text-xs font-semibold transition-all ${
                 shopView === view 
                   ? 'bg-white text-[#1d1d1f] shadow-sm' 
-                  : 'text-[#86868b] hover:text-[#1d1d1f]'
+                  : 'text-[#6e6e73] hover:text-[#1d1d1f]'
               }`}
             >
               {view === 'finance' ? 'Tài chính' : view === 'orders' ? 'Đơn hàng' : 'Kho hàng'}
@@ -1215,16 +1931,16 @@ export default function App() {
             {/* Profit Card (Apple White Titanium) */}
             <div className="bg-white rounded-3xl p-6 text-[#1d1d1f] shadow-[0_4px_24px_rgba(0,0,0,0.03)] border border-black/[0.06] relative overflow-hidden">
               <div className="absolute top-0 right-0 w-48 h-48 bg-gradient-to-bl from-black/[0.02] to-transparent rounded-full -mr-16 -mt-16 pointer-events-none"></div>
-              <p className="text-[11px] font-semibold text-[#86868b] uppercase tracking-wider mb-1">Lợi nhuận ròng</p>
+              <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider mb-1">Lợi nhuận ròng</p>
               <h3 className="text-3xl font-semibold tracking-tight text-[#1d1d1f] mb-4 tabular-nums">{formatCurrency(shopProfit)}</h3>
               
               <div className="grid grid-cols-2 gap-3 pt-3 border-t border-black/[0.06] text-xs">
                 <div>
-                  <span className="text-[#86868b] block mb-0.5">Tổng thu</span>
+                  <span className="text-[#6e6e73] block mb-0.5">Tổng thu</span>
                   <span className="font-semibold text-[#34c759] tabular-nums">{formatCurrency(shopIncome)}</span>
                 </div>
                 <div>
-                  <span className="text-[#86868b] block mb-0.5">Tổng chi</span>
+                  <span className="text-[#6e6e73] block mb-0.5">Tổng chi</span>
                   <span className="font-semibold text-[#ff3b30] tabular-nums">{formatCurrency(shopExpense)}</span>
                 </div>
               </div>
@@ -1232,21 +1948,24 @@ export default function App() {
 
             {/* Quick Add Finance Transaction */}
             <div className="bg-white rounded-3xl p-5 border border-black/[0.05] shadow-[0_4px_24px_rgba(0,0,0,0.02)] space-y-3.5">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#86868b]">Ghi nhận thu / chi shop</p>
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73]">Ghi nhận thu / chi shop</p>
+                <span className="text-[11px] font-medium text-[#0071e3]">Tự động đồng bộ ví</span>
+              </div>
               
               <div className="flex bg-[#f5f5f7] p-1 rounded-full">
                 <button 
                   onClick={() => setFinForm({...finForm, type: 'INCOME'})}
-                  className={`flex-1 py-1.5 rounded-full text-xs font-semibold transition-all ${
-                    finForm.type === 'INCOME' ? 'bg-white text-[#34c759] shadow-sm' : 'text-[#86868b]'
+                  className={`flex-1 py-2 rounded-full text-xs font-semibold transition-all ${
+                    finForm.type === 'INCOME' ? 'bg-white text-[#34c759] shadow-sm' : 'text-[#6e6e73]'
                   }`}
                 >
                   Thu vào
                 </button>
                 <button 
                   onClick={() => setFinForm({...finForm, type: 'EXPENSE'})}
-                  className={`flex-1 py-1.5 rounded-full text-xs font-semibold transition-all ${
-                    finForm.type === 'EXPENSE' ? 'bg-white text-[#ff3b30] shadow-sm' : 'text-[#86868b]'
+                  className={`flex-1 py-2 rounded-full text-xs font-semibold transition-all ${
+                    finForm.type === 'EXPENSE' ? 'bg-white text-[#ff3b30] shadow-sm' : 'text-[#6e6e73]'
                   }`}
                 >
                   Chi ra
@@ -1254,11 +1973,12 @@ export default function App() {
               </div>
 
               <input 
-                type="text" 
+                type="text"
+                inputMode="numeric"
                 placeholder="Số tiền (VNĐ)" 
                 value={finForm.amount} 
                 onChange={e => setFinForm({...finForm, amount: formatNumberInput(e.target.value)})}
-                className="w-full bg-[#f5f5f7] border border-black/[0.04] px-4 py-3 rounded-2xl text-sm font-semibold outline-none text-[#1d1d1f]"
+                className="w-full bg-[#f5f5f7] border border-black/[0.04] px-4 py-3 rounded-2xl text-sm font-semibold outline-none text-[#1d1d1f] tabular-nums"
               />
 
               <div className="grid grid-cols-2 gap-2">
@@ -1283,55 +2003,51 @@ export default function App() {
                 placeholder="Ghi chú giao dịch..." 
                 value={finForm.desc} 
                 onChange={e => setFinForm({...finForm, desc: e.target.value})}
-                className="w-full bg-[#f5f5f7] border border-black/[0.04] px-4 py-3 rounded-2xl text-sm outline-none text-[#1d1d1f] placeholder-[#86868b]/60"
+                className="w-full bg-[#f5f5f7] border border-black/[0.04] px-4 py-3 rounded-2xl text-sm outline-none text-[#1d1d1f] placeholder-[#6e6e73]/70"
               />
 
               <button 
                 onClick={handleAddFinance}
-                className="w-full py-3 bg-[#1d1d1f] hover:bg-black text-white font-medium rounded-full text-xs active:scale-[0.98] transition-all shadow-sm"
+                className="w-full py-3.5 bg-[#1d1d1f] hover:bg-black text-white font-medium rounded-full text-xs active:scale-[0.98] transition-all shadow-sm"
               >
-                Lưu giao dịch shop
+                Lưu & Cập nhật ví
               </button>
             </div>
 
             {/* Finance History List */}
             <div className="space-y-2">
-              <p className="text-[11px] font-semibold text-[#86868b] uppercase tracking-wider px-2">Giao dịch gần đây</p>
+              <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider px-2">Giao dịch gần đây</p>
               {activeFinances.length === 0 ? (
-                <p className="text-center text-xs text-[#86868b] py-6">Chưa có giao dịch shop nào</p>
+                <p className="text-center text-xs text-[#6e6e73] py-6">Chưa có giao dịch shop nào</p>
               ) : (
                 <div className="bg-white rounded-2xl border border-black/[0.05] divide-y divide-black/[0.04] overflow-hidden">
-                  {activeFinances.slice(0, 15).map(f => (
-                    <div key={f.id} className="p-3.5 flex justify-between items-center text-xs">
-                      <div>
-                        <p className="font-semibold text-[#1d1d1f] text-xs">{f.description}</p>
-                        <p className="text-[10px] text-[#86868b] mt-0.5">{f.category} · {new Date(f.date).toLocaleDateString('vi-VN')}</p>
+                  {activeFinances.slice(0, 20).map(f => {
+                    const accName = f.accountId ? accounts.find(a => a.id === f.accountId)?.name : null;
+                    return (
+                      <div key={f.id} className="p-3.5 flex justify-between items-center gap-2 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[#1d1d1f] text-xs truncate">{f.description}</p>
+                          <p className="text-[11px] text-[#6e6e73] mt-0.5 truncate">
+                            {f.category} · {new Date(f.date).toLocaleDateString('vi-VN')}
+                            {accName ? ` · ${accName}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className={`font-semibold tabular-nums ${f.type === 'INCOME' ? 'text-[#34c759]' : 'text-[#ff3b30]'}`}>
+                            {f.type === 'INCOME' ? '+' : '-'}{formatCurrency(f.amount)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteShopFinance(f)}
+                            className="w-8 h-8 rounded-full flex items-center justify-center text-[#6e6e73] hover:text-[#ff3b30] hover:bg-[#ff3b30]/10 transition-colors"
+                            title="Xoá giao dịch shop"
+                          >
+                            <span className="material-symbols-rounded text-sm">delete</span>
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className={`font-semibold ${f.type === 'INCOME' ? 'text-[#34c759]' : 'text-[#ff3b30]'}`}>
-                          {f.type === 'INCOME' ? '+' : '-'}{formatCurrency(f.amount)}
-                        </span>
-                        <button
-                          onClick={async () => {
-                            if (financeToDelete !== f.id) {
-                              setFinanceToDelete(f.id);
-                              return;
-                            }
-                            try {
-                              await supabaseService.deleteShopFinance(f.id);
-                              setShopFinances(prev => prev.filter(x => x.id !== f.id));
-                              setFinanceToDelete(null);
-                            } catch (e) {
-                              alert('Lỗi xoá giao dịch shop');
-                            }
-                          }}
-                          className={`p-1 rounded-full text-xs ${financeToDelete === f.id ? 'bg-[#ff3b30] text-white px-2' : 'text-[#86868b] hover:text-[#ff3b30]'}`}
-                        >
-                          {financeToDelete === f.id ? 'Xoá?' : <span className="material-symbols-rounded text-sm">delete</span>}
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1342,10 +2058,10 @@ export default function App() {
         {shopView === 'orders' && (
           <div className="space-y-4">
             <div className="flex justify-between items-center px-1">
-              <p className="text-xs font-semibold text-[#86868b] uppercase">Đơn hàng ({orders.filter(o => o.shopId === activeShop).length})</p>
+              <p className="text-xs font-semibold text-[#6e6e73] uppercase">Đơn hàng ({orders.filter(o => o.shopId === activeShop).length})</p>
               <button 
                 onClick={() => setOrderTab(orderTab === 'list' ? 'create' : 'list')}
-                className="text-xs font-medium text-[#1d1d1f] bg-white border border-black/[0.08] px-3 py-1.5 rounded-full shadow-sm"
+                className="min-h-[38px] text-xs font-medium text-[#1d1d1f] bg-white border border-black/[0.08] px-3.5 py-1.5 rounded-full shadow-sm active:scale-95 transition-all"
               >
                 {orderTab === 'list' ? '+ Tạo đơn' : 'Danh sách'}
               </button>
@@ -1353,7 +2069,7 @@ export default function App() {
 
             {orderTab === 'create' ? (
               <div className="bg-white rounded-3xl p-5 border border-black/[0.05] shadow-[0_4px_24px_rgba(0,0,0,0.02)] space-y-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#86868b]">Thông tin đơn hàng mới</p>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73]">Thông tin đơn hàng mới</p>
                 <div className="grid grid-cols-2 gap-2">
                   <input 
                     type="text" 
@@ -1375,13 +2091,13 @@ export default function App() {
                 </div>
 
                 <div className="space-y-2">
-                  <p className="text-[10px] font-semibold text-[#86868b] uppercase">Sản phẩm bán</p>
+                  <p className="text-[11px] font-semibold text-[#6e6e73] uppercase">Sản phẩm bán</p>
                   {ordItems.map((it, idx) => (
                     <div key={idx} className="flex gap-2">
                       <select 
                         value={it.productId} 
                         onChange={e => setOrdItems(ordItems.map((x, i) => i === idx ? {...x, productId: e.target.value} : x))}
-                        className="flex-1 bg-[#f5f5f7] border border-black/[0.04] px-3 py-2 rounded-xl text-xs outline-none truncate"
+                        className="flex-1 bg-[#f5f5f7] border border-black/[0.04] px-3 py-2.5 rounded-xl text-xs outline-none truncate"
                       >
                         <option value="">-- Chọn sản phẩm --</option>
                         {products.filter(p => p.shopId === activeShop).map(p => (
@@ -1390,33 +2106,52 @@ export default function App() {
                       </select>
                       <input 
                         type="number" 
+                        min={1}
                         placeholder="SL" 
                         value={it.qty} 
                         onChange={e => setOrdItems(ordItems.map((x, i) => i === idx ? {...x, qty: e.target.value} : x))}
-                        className="w-16 bg-[#f5f5f7] border border-black/[0.04] px-2 py-2 rounded-xl text-xs text-center outline-none"
+                        className="w-16 bg-[#f5f5f7] border border-black/[0.04] px-2 py-2.5 rounded-xl text-xs text-center outline-none tabular-nums"
                       />
+                      {ordItems.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setOrdItems(ordItems.filter((_, i) => i !== idx))}
+                          className="w-9 rounded-xl bg-[#f5f5f7] text-[#6e6e73] hover:text-[#ff3b30] flex items-center justify-center"
+                          title="Bỏ dòng"
+                        >
+                          <span className="material-symbols-rounded text-base">close</span>
+                        </button>
+                      )}
                     </div>
                   ))}
                   <button 
+                    type="button"
                     onClick={() => setOrdItems([...ordItems, { productId: '', qty: '1', price: '' }])}
-                    className="text-[11px] font-medium text-[#0071e3] hover:underline"
+                    className="text-xs font-medium text-[#0071e3] hover:underline py-1"
                   >
                     + Thêm sản phẩm
                   </button>
                 </div>
 
                 <button 
+                  type="button"
                   onClick={async () => {
-                    if (!ordForm.name) return alert('Vui lòng nhập tên khách hàng');
+                    if (!ordForm.name.trim()) {
+                      showToast('Vui lòng nhập tên khách hàng', 'error');
+                      return;
+                    }
                     const selected = ordItems.filter(i => i.productId);
-                    if (selected.length === 0) return alert('Vui lòng chọn ít nhất 1 sản phẩm');
+                    if (selected.length === 0) {
+                      showToast('Vui lòng chọn ít nhất 1 sản phẩm', 'error');
+                      return;
+                    }
                     
                     setIsLoading(true);
                     try {
                       let total = 0;
                       const detail = selected.map(i => {
                         const p = products.find(pp => pp.id === i.productId);
-                        const q = parseInt(i.qty) || 1;
+                        const q = Math.max(1, parseInt(i.qty, 10) || 1);
                         const price = Number(p?.sellingPrice) || 0;
                         total += price * q;
                         return { productId: i.productId, qty: q, unitPrice: price };
@@ -1426,7 +2161,7 @@ export default function App() {
                         id: Date.now().toString(),
                         shopId: activeShop,
                         channel: ordForm.channel,
-                        name: ordForm.name,
+                        name: ordForm.name.trim(),
                         phone: ordForm.phone,
                         address: ordForm.address,
                         productId: JSON.stringify(detail),
@@ -1443,34 +2178,94 @@ export default function App() {
                       };
 
                       await supabaseService.addShopOrder(newOrder);
-                      setOrders([newOrder, ...orders]);
-                      alert('Tạo đơn hàng thành công!');
+
+                      // Deduct stock for ordered products
+                      const stockDeltaByProd = new Map<string, number>();
+                      detail.forEach(d => {
+                        stockDeltaByProd.set(d.productId, (stockDeltaByProd.get(d.productId) || 0) + d.qty);
+                      });
+                      const stockUpdates: Promise<any>[] = [];
+                      const nextProducts = products.map(p => {
+                        const usedQty = stockDeltaByProd.get(p.id);
+                        if (!usedQty) return p;
+                        const nextStock = Math.max(0, Number(p.stock || 0) - usedQty);
+                        stockUpdates.push(supabaseService.updateShopProductStock(p.id, nextStock));
+                        return { ...p, stock: nextStock };
+                      });
+                      if (stockUpdates.length > 0) {
+                        await Promise.all(stockUpdates);
+                        setProducts(nextProducts);
+                      }
+
+                      setOrders(prev => [newOrder, ...prev]);
+                      setOrdForm({ ...ordForm, name: '', phone: '', address: '', deposit: '', shipping: '', voucher: '' });
+                      setOrdItems([{ productId: '', qty: '1', price: '' }]);
                       setOrderTab('list');
+                      showToast('Tạo đơn hàng thành công!', 'success');
                     } catch (e) {
-                      alert('Lỗi tạo đơn hàng');
+                      showToast('Lỗi tạo đơn hàng', 'error');
                     } finally {
                       setIsLoading(false);
                     }
                   }}
-                  className="w-full py-3 bg-[#1d1d1f] hover:bg-black text-white font-medium rounded-full text-xs active:scale-[0.98] transition-all"
+                  className="w-full py-3.5 bg-[#1d1d1f] hover:bg-black text-white font-medium rounded-full text-xs active:scale-[0.98] transition-all"
                 >
                   Tạo đơn hàng
                 </button>
               </div>
             ) : (
-              <div className="space-y-2">
-                {orders.filter(o => o.shopId === activeShop).map(order => (
-                  <div key={order.id} className="bg-white p-4 rounded-2xl border border-black/[0.05] text-xs space-y-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.02)]">
-                    <div className="flex justify-between items-center">
-                      <span className="font-semibold text-[#1d1d1f]">{order.name}</span>
-                      <span className="text-[10px] bg-[#f5f5f7] px-2 py-0.5 rounded-full font-medium text-[#86868b]">{order.channel}</span>
+              <div className="space-y-2.5">
+                {orders.filter(o => o.shopId === activeShop).length === 0 ? (
+                  <p className="text-center text-xs text-[#6e6e73] py-10">Chưa có đơn hàng nào</p>
+                ) : (
+                  orders.filter(o => o.shopId === activeShop).map(order => (
+                    <div key={order.id} className="bg-white p-4 rounded-2xl border border-black/[0.05] text-xs space-y-2.5 shadow-[0_2px_12px_rgba(0,0,0,0.02)]">
+                      <div className="flex justify-between items-start gap-2">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-sm text-[#1d1d1f] truncate">{order.name}</p>
+                          <p className="text-[11px] text-[#6e6e73] mt-0.5">
+                            {order.channel} · {new Date(order.date).toLocaleDateString('vi-VN')}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="font-semibold text-sm text-[#1d1d1f] tabular-nums">
+                            {formatCurrency(order.totalAmount || 0)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteOrder(order)}
+                            className="w-8 h-8 rounded-full flex items-center justify-center text-[#6e6e73] hover:text-[#ff3b30] hover:bg-[#ff3b30]/10 transition-colors"
+                            title="Xoá đơn hàng"
+                          >
+                            <span className="material-symbols-rounded text-sm">delete</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Itemized Products */}
+                      <p className="text-xs text-[#48484a] bg-[#f5f5f7] px-3 py-2 rounded-xl">
+                        {getOrderItemsSummary(order)}
+                      </p>
+
+                      {/* Interactive Status Switcher */}
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <span className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${getOrderStatusBadgeStyle(order.status)}`}>
+                          {order.status || 'Chưa Gửi Hàng'}
+                        </span>
+                        <select
+                          value={order.status || 'Chưa Gửi Hàng'}
+                          onChange={(e) => handleUpdateOrderStatus(order.id, e.target.value)}
+                          aria-label={`Đổi trạng thái đơn ${order.name}`}
+                          className="bg-[#f5f5f7] border border-black/[0.06] rounded-xl px-2.5 py-1.5 text-[11px] font-semibold text-[#1d1d1f] outline-none cursor-pointer"
+                        >
+                          {ORDER_STATUSES.map(st => (
+                            <option key={st} value={st}>{st}</option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
-                    <div className="flex justify-between text-[#86868b] text-[11px]">
-                      <span>{new Date(order.date).toLocaleDateString('vi-VN')}</span>
-                      <span className="font-semibold text-[#1d1d1f]">{formatCurrency(order.totalAmount || 0)}</span>
-                    </div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             )}
           </div>
@@ -1480,7 +2275,7 @@ export default function App() {
         {shopView === 'inventory' && (
           <div className="space-y-4">
             <div className="bg-white rounded-3xl p-5 border border-black/[0.05] shadow-[0_4px_24px_rgba(0,0,0,0.02)] space-y-3">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#86868b]">Nhập hàng mới</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73]">Nhập hàng mới</p>
               <input 
                 type="text" 
                 placeholder="Tên sản phẩm" 
@@ -1490,18 +2285,20 @@ export default function App() {
               />
               <div className="grid grid-cols-2 gap-2">
                 <input 
-                  type="text" 
+                  type="text"
+                  inputMode="numeric"
                   placeholder="Giá nhập gốc" 
                   value={invForm.originalPrice} 
                   onChange={e => setInvForm({...invForm, originalPrice: formatNumberInput(e.target.value)})}
-                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none"
+                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none tabular-nums"
                 />
                 <input 
-                  type="text" 
+                  type="text"
+                  inputMode="numeric"
                   placeholder="Giá bán niêm yết" 
                   value={invForm.sellingPrice} 
                   onChange={e => setInvForm({...invForm, sellingPrice: formatNumberInput(e.target.value)})}
-                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none"
+                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none tabular-nums"
                 />
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -1510,28 +2307,32 @@ export default function App() {
                   placeholder="Số lượng" 
                   value={invForm.stock} 
                   onChange={e => setInvForm({...invForm, stock: e.target.value})}
-                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none"
+                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none tabular-nums"
                 />
                 <button 
+                  type="button"
                   onClick={async () => {
-                    if (!invForm.name || !invForm.originalPrice || !invForm.sellingPrice) return alert('Vui lòng nhập đủ thông tin');
+                    if (!invForm.name.trim() || !invForm.originalPrice || !invForm.sellingPrice) {
+                      showToast('Vui lòng nhập đầy đủ tên, giá nhập và giá bán', 'error');
+                      return;
+                    }
                     setIsLoading(true);
                     const newProd = {
                       id: Date.now().toString(),
                       shopId: activeShop,
-                      name: invForm.name,
+                      name: invForm.name.trim(),
                       originalPrice: parseSmartAmount(invForm.originalPrice),
                       sellingPrice: parseSmartAmount(invForm.sellingPrice),
-                      stock: parseInt(invForm.stock) || 0,
+                      stock: Math.max(0, parseInt(invForm.stock, 10) || 0),
                       importDate: new Date().toISOString()
                     };
                     try {
                       await supabaseService.addShopProduct(newProd);
                       setProducts([newProd, ...products]);
                       setInvForm({ name: '', originalPrice: '', sellingPrice: '', stock: '1', date: new Date(), accountId: AccountType.MB });
-                      alert('Thêm sản phẩm thành công!');
+                      showToast('Đã thêm sản phẩm vào kho!', 'success');
                     } catch (e) {
-                      alert('Lỗi thêm sản phẩm');
+                      showToast('Lỗi thêm sản phẩm', 'error');
                     } finally {
                       setIsLoading(false);
                     }
@@ -1543,21 +2344,85 @@ export default function App() {
               </div>
             </div>
 
-            {/* Product List */}
+            {/* Product List with Quick Stock Adjust, Edit & Delete */}
             <div className="space-y-2">
-              <p className="text-[11px] font-semibold text-[#86868b] uppercase tracking-wider px-2">Danh sách kho hàng ({products.filter(p => p.shopId === activeShop).length})</p>
+              <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider px-2">Danh sách kho hàng ({products.filter(p => p.shopId === activeShop).length})</p>
               <div className="bg-white rounded-2xl border border-black/[0.05] divide-y divide-black/[0.04] overflow-hidden">
-                {products.filter(p => p.shopId === activeShop).map(p => (
-                  <div key={p.id} className="p-3.5 flex justify-between items-center text-xs">
-                    <div>
-                      <p className="font-semibold text-[#1d1d1f]">{p.name}</p>
-                      <p className="text-[10px] text-[#86868b] mt-0.5">Vốn: {formatCurrency(p.originalPrice)} · Bán: {formatCurrency(p.sellingPrice)}</p>
+                {products.filter(p => p.shopId === activeShop).map(p => {
+                  const isOut = Number(p.stock) <= 0;
+                  const isLow = Number(p.stock) > 0 && Number(p.stock) <= 3;
+                  return (
+                    <div key={p.id} className="p-3.5 space-y-2.5 text-xs">
+                      <div className="flex justify-between items-start gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <p className="font-semibold text-[#1d1d1f]">{p.name}</p>
+                            {isOut && (
+                              <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#ff3b30]">
+                                <span className="material-symbols-rounded text-xs">error</span>
+                                Hết hàng
+                              </span>
+                            )}
+                            {isLow && (
+                              <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#b25e00]">
+                                <span className="material-symbols-rounded text-xs">warning</span>
+                                Sắp hết
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[#6e6e73] mt-0.5 tabular-nums">
+                            Vốn: {formatCurrency(p.originalPrice)} · Bán: {formatCurrency(p.sellingPrice)}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditProduct(p)}
+                            className="w-8 h-8 rounded-full flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] hover:bg-black/[0.04] transition-colors"
+                            title="Sửa sản phẩm"
+                          >
+                            <span className="material-symbols-rounded text-sm">edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteProduct(p)}
+                            className="w-8 h-8 rounded-full flex items-center justify-center text-[#6e6e73] hover:text-[#ff3b30] hover:bg-[#ff3b30]/10 transition-colors"
+                            title="Xoá sản phẩm"
+                          >
+                            <span className="material-symbols-rounded text-sm">delete</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="text-[11px] font-medium text-[#6e6e73]">Tồn kho hiện tại</span>
+                        <div className="flex items-center gap-1.5 bg-[#f5f5f7] p-1 rounded-full border border-black/[0.04]">
+                          <button
+                            type="button"
+                            onClick={() => handleAdjustProductStock(p, -1)}
+                            disabled={p.stock <= 0}
+                            className="w-7 h-7 rounded-full bg-white text-[#1d1d1f] font-bold flex items-center justify-center shadow-xs active:scale-95 disabled:opacity-40"
+                            title="Giảm 1"
+                          >
+                            −
+                          </button>
+                          <span className="px-2.5 font-semibold text-xs text-[#1d1d1f] tabular-nums min-w-[36px] text-center">
+                            {p.stock}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleAdjustProductStock(p, 1)}
+                            className="w-7 h-7 rounded-full bg-white text-[#1d1d1f] font-bold flex items-center justify-center shadow-xs active:scale-95"
+                            title="Nhập thêm 1"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                    <span className="font-semibold text-xs px-2.5 py-1 bg-[#f5f5f7] rounded-full text-[#1d1d1f]">
-                      Tồn: {p.stock}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -1585,14 +2450,38 @@ export default function App() {
             )}
         </AnimatePresence>
         
+        {/* Non-blocking Offline / Sync Banner */}
+        {offlineNotice && !isLoading && !configError && (
+          <div className="mt-3 mb-1 bg-[#fff8e6] border border-[#ffd666] rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5 shadow-xs">
+            <div className="flex items-center gap-2 text-xs text-[#ad6800] min-w-0">
+              <span className="material-symbols-rounded text-base shrink-0">cloud_off</span>
+              <span className="font-medium leading-snug">{offlineNotice}</span>
+            </div>
+            <button
+              type="button"
+              disabled={isRetryingSync}
+              onClick={() => {
+                setIsRetryingSync(true);
+                loadDataFromServer();
+              }}
+              className="px-3 py-1.5 bg-[#1d1d1f] text-white text-[11px] font-semibold rounded-full shrink-0 active:scale-95 disabled:opacity-50"
+            >
+              {isRetryingSync ? 'Đang thử...' : 'Thử lại'}
+            </button>
+          </div>
+        )}
+
         {/* Error State */}
         {configError && !isLoading && (
              <div className="fixed inset-0 bg-white z-[110] flex flex-col items-center justify-center p-8 text-center">
                 <span className="material-symbols-rounded text-4xl text-[#ff3b30] mb-3">cloud_off</span>
                 <h3 className="text-lg font-semibold text-[#1d1d1f] mb-1">Không thể tải dữ liệu</h3>
-                <p className="text-xs text-[#86868b] mb-6">{configError}</p>
+                <p className="text-xs text-[#6e6e73] mb-6">{configError}</p>
                 <button 
-                    onClick={() => window.location.reload()}
+                    onClick={() => {
+                      setIsLoading(true);
+                      loadDataFromServer();
+                    }}
                     className="px-6 py-2.5 bg-[#1d1d1f] text-white font-medium rounded-full text-xs active:scale-95 transition-all"
                 >
                     Thử lại
@@ -1639,35 +2528,35 @@ export default function App() {
 
         {/* Apple iOS Floating Bottom Dock (3 tabs: Ví tiền, Lịch sử, Cửa hàng) */}
         <div className="fixed bottom-5 left-0 right-0 z-40 px-4 pointer-events-none">
-            <div className="bg-white/85 backdrop-blur-2xl px-3 py-2 rounded-full shadow-[0_12px_40px_rgba(0,0,0,0.08)] border border-black/[0.08] max-w-[280px] mx-auto flex justify-between items-center pointer-events-auto">
+            <div className="bg-white/88 backdrop-blur-2xl px-2.5 py-1.5 rounded-full shadow-[0_12px_40px_rgba(0,0,0,0.08)] border border-black/[0.08] max-w-[296px] mx-auto flex justify-between items-center pointer-events-auto">
                 <button 
                     onClick={() => setActiveTab('home')}
-                    className={`flex-1 py-1.5 px-3 rounded-full flex flex-col items-center justify-center transition-all active:scale-95 duration-200 ${
-                      activeTab === 'home' ? 'text-[#1d1d1f] bg-black/[0.06] font-semibold' : 'text-[#86868b] hover:text-[#1d1d1f]'
+                    className={`flex-1 min-h-[44px] py-1.5 px-3 rounded-full flex flex-col items-center justify-center transition-all active:scale-95 duration-200 ${
+                      activeTab === 'home' ? 'text-[#1d1d1f] bg-black/[0.06] font-semibold' : 'text-[#6e6e73] hover:text-[#1d1d1f]'
                     }`}
                 >
                     <span className="material-symbols-rounded text-xl">account_balance_wallet</span>
-                    <span className="text-[10px] mt-0.5 tracking-tight">Ví tiền</span>
+                    <span className="text-[11px] mt-0.5 tracking-tight">Ví tiền</span>
                 </button>
 
                 <button 
                     onClick={() => setActiveTab('history')}
-                    className={`flex-1 py-1.5 px-3 rounded-full flex flex-col items-center justify-center transition-all active:scale-95 duration-200 ${
-                      activeTab === 'history' ? 'text-[#1d1d1f] bg-black/[0.06] font-semibold' : 'text-[#86868b] hover:text-[#1d1d1f]'
+                    className={`flex-1 min-h-[44px] py-1.5 px-3 rounded-full flex flex-col items-center justify-center transition-all active:scale-95 duration-200 ${
+                      activeTab === 'history' ? 'text-[#1d1d1f] bg-black/[0.06] font-semibold' : 'text-[#6e6e73] hover:text-[#1d1d1f]'
                     }`}
                 >
                     <span className="material-symbols-rounded text-xl">receipt_long</span>
-                    <span className="text-[10px] mt-0.5 tracking-tight">Lịch sử</span>
+                    <span className="text-[11px] mt-0.5 tracking-tight">Lịch sử</span>
                 </button>
 
                 <button 
                     onClick={() => setActiveTab('shop')}
-                    className={`flex-1 py-1.5 px-3 rounded-full flex flex-col items-center justify-center transition-all active:scale-95 duration-200 ${
-                      activeTab === 'shop' ? 'text-[#1d1d1f] bg-black/[0.06] font-semibold' : 'text-[#86868b] hover:text-[#1d1d1f]'
+                    className={`flex-1 min-h-[44px] py-1.5 px-3 rounded-full flex flex-col items-center justify-center transition-all active:scale-95 duration-200 ${
+                      activeTab === 'shop' ? 'text-[#1d1d1f] bg-black/[0.06] font-semibold' : 'text-[#6e6e73] hover:text-[#1d1d1f]'
                     }`}
                 >
                     <span className="material-symbols-rounded text-xl">storefront</span>
-                    <span className="text-[10px] mt-0.5 tracking-tight">Cửa hàng</span>
+                    <span className="text-[11px] mt-0.5 tracking-tight">Cửa hàng</span>
                 </button>
             </div>
         </div>
@@ -1684,7 +2573,7 @@ export default function App() {
                     <div className="space-y-4">
                         <div className="grid grid-cols-2 gap-3 bg-[#f5f5f7] p-3.5 rounded-2xl border border-black/[0.04]">
                             <div>
-                                <label className="text-[10px] text-[#86868b] font-semibold uppercase mb-1 block">Từ ví</label>
+                                <label className="text-[11px] text-[#6e6e73] font-semibold uppercase mb-1 block">Từ ví</label>
                                 <select 
                                     value={transferFrom} 
                                     onChange={(e) => setTransferFrom(e.target.value as AccountType)}
@@ -1696,7 +2585,7 @@ export default function App() {
                                 </select>
                             </div>
                             <div className="text-right">
-                                <label className="text-[10px] text-[#86868b] font-semibold uppercase mb-1 block">Đến ví</label>
+                                <label className="text-[11px] text-[#6e6e73] font-semibold uppercase mb-1 block">Đến ví</label>
                                 <select 
                                     value={transferTo} 
                                     onChange={(e) => setTransferTo(e.target.value as AccountType)}
@@ -1785,6 +2674,20 @@ export default function App() {
             />
         )}
 
+        {/* Backup & Restore Modal */}
+        <BackupRestoreModal
+            isOpen={showBackupModal}
+            onClose={() => setShowBackupModal(false)}
+            accounts={accounts}
+            transactions={transactions}
+            products={products}
+            combos={combos}
+            orders={orders}
+            shopFinances={shopFinances}
+            onRestoreComplete={handleRestoreData}
+            formatCurrency={formatCurrency}
+        />
+
         {/* Delete Modal */}
         {deletingTx && (
             <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -1813,7 +2716,7 @@ export default function App() {
             </div>
         )}
 
-        {/* Edit Modal with Suggestions */}
+        {/* Edit Transaction Modal with Suggestions & Apple DatePicker */}
         {editingTx && (
             <div className="fixed inset-0 z-50 flex items-end justify-center">
                 <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setEditingTx(null)}></div>
@@ -1823,13 +2726,13 @@ export default function App() {
                     
                     <div className="space-y-4">
                         <div>
-                            <label className="text-xs font-semibold text-[#86868b] uppercase tracking-wider mb-1 block">Số tiền</label>
+                            <label className="text-xs font-semibold text-[#6e6e73] uppercase tracking-wider mb-1 block">Số tiền</label>
                             <input 
                                 type="text"
                                 inputMode="numeric"
                                 value={editAmount}
                                 onChange={(e) => setEditAmount(formatNumberInput(e.target.value))}
-                                className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-4 py-3 text-xl font-semibold text-[#1d1d1f] outline-none"
+                                className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-4 py-3 text-xl font-semibold text-[#1d1d1f] outline-none tabular-nums"
                             />
                             {/* Suggestions in Edit */}
                             <div className="flex items-center justify-center gap-1.5 overflow-x-auto no-scrollbar py-1 px-1 mt-2.5 flex-wrap">
@@ -1851,13 +2754,29 @@ export default function App() {
                         </div>
 
                         <div>
-                            <label className="text-xs font-semibold text-[#86868b] uppercase tracking-wider mb-1 block">Nội dung</label>
+                            <label className="text-xs font-semibold text-[#6e6e73] uppercase tracking-wider mb-1 block">Nội dung</label>
                             <input 
                                 type="text"
                                 value={editDesc}
                                 onChange={(e) => setEditDesc(e.target.value)}
                                 className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-4 py-3 text-sm font-medium text-[#1d1d1f] outline-none"
                             />
+                        </div>
+
+                        <div>
+                            <label className="text-xs font-semibold text-[#6e6e73] uppercase tracking-wider mb-1 block">Ngày giao dịch</label>
+                            <div className="bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-4 py-3 flex items-center gap-2">
+                              <span className="material-symbols-rounded text-base text-[#6e6e73]">calendar_today</span>
+                              <DatePicker
+                                selected={editDate}
+                                onChange={(date: Date | null) => date && setEditDate(date)}
+                                dateFormat="dd/MM/yyyy"
+                                locale={vi}
+                                formatWeekDay={formatShortWeekday}
+                                className="w-full text-sm font-medium text-[#1d1d1f] bg-transparent outline-none cursor-pointer"
+                                wrapperClassName="flex-1"
+                              />
+                            </div>
                         </div>
 
                         <div className="flex gap-2 pt-2">
@@ -1878,17 +2797,157 @@ export default function App() {
                 </div>
             </div>
         )}
-      </main>
 
-      <style>{`
-        @keyframes slide-up {
-            from { transform: translateY(100%); }
-            to { transform: translateY(0); }
-        }
-        .animate-slide-up {
-            animation: slide-up 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-        }
-      `}</style>
+        {/* Edit Shop Product Modal */}
+        {editingProduct && (
+          <div className="fixed inset-0 z-50 flex items-end justify-center">
+            <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setEditingProduct(null)}></div>
+            <div className="bg-white w-full max-w-md rounded-t-[32px] p-6 shadow-2xl relative z-10 pb-[calc(env(safe-area-inset-bottom)+2rem)] animate-slide-up border-t border-black/[0.06] space-y-4">
+              <div className="w-10 h-1 bg-black/15 rounded-full mx-auto mb-2"></div>
+              <h3 className="text-base font-semibold text-[#1d1d1f]">Chỉnh sửa sản phẩm kho</h3>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider mb-1 block">Tên sản phẩm</label>
+                  <input
+                    type="text"
+                    value={editProdForm.name}
+                    onChange={(e) => setEditProdForm({ ...editProdForm, name: e.target.value })}
+                    className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-4 py-3 text-sm font-medium text-[#1d1d1f] outline-none"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider mb-1 block">Giá nhập gốc</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={editProdForm.originalPrice}
+                      onChange={(e) => setEditProdForm({ ...editProdForm, originalPrice: formatNumberInput(e.target.value) })}
+                      className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-[#1d1d1f] outline-none tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider mb-1 block">Giá bán</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={editProdForm.sellingPrice}
+                      onChange={(e) => setEditProdForm({ ...editProdForm, sellingPrice: formatNumberInput(e.target.value) })}
+                      className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-[#1d1d1f] outline-none tabular-nums"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider mb-1 block">Số lượng tồn kho</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editProdForm.stock}
+                    onChange={(e) => setEditProdForm({ ...editProdForm, stock: e.target.value })}
+                    className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-4 py-2.5 text-sm font-semibold text-[#1d1d1f] outline-none tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingProduct(null)}
+                  className="flex-1 py-3 bg-[#f5f5f7] text-[#1d1d1f] font-medium rounded-full text-xs"
+                >
+                  Huỷ
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!editProdForm.name.trim()) {
+                      showToast('Tên sản phẩm không được để trống', 'error');
+                      return;
+                    }
+                    const updatedFields = {
+                      name: editProdForm.name.trim(),
+                      originalPrice: parseSmartAmount(editProdForm.originalPrice),
+                      sellingPrice: parseSmartAmount(editProdForm.sellingPrice),
+                      stock: Math.max(0, parseInt(editProdForm.stock, 10) || 0)
+                    };
+                    try {
+                      await supabaseService.updateShopProduct(editingProduct.id, updatedFields);
+                      setProducts(prev => prev.map(p => p.id === editingProduct.id ? { ...p, ...updatedFields } : p));
+                      setEditingProduct(null);
+                      showToast('Đã cập nhật thông tin sản phẩm', 'success');
+                    } catch (e) {
+                      showToast('Lỗi cập nhật sản phẩm', 'error');
+                    }
+                  }}
+                  className="flex-1 py-3 bg-[#1d1d1f] text-white font-medium rounded-full text-xs shadow-sm"
+                >
+                  Lưu thay đổi
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Unified Apple Confirm Dialog (replaces window.confirm) */}
+        {confirmDialog && (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+            <div className="absolute inset-0 bg-black/45 backdrop-blur-sm" onClick={() => setConfirmDialog(null)}></div>
+            <div className="bg-white w-full max-w-sm rounded-3xl p-6 shadow-2xl relative z-10 text-center border border-black/[0.06]">
+              <div className={`w-12 h-12 rounded-full flex items-center justify-center mb-3 mx-auto ${
+                confirmDialog.destructive ? 'bg-[#ff3b30]/10 text-[#ff3b30]' : 'bg-[#0071e3]/10 text-[#0071e3]'
+              }`}>
+                <span className="material-symbols-rounded text-2xl">
+                  {confirmDialog.destructive ? 'delete' : 'help'}
+                </span>
+              </div>
+              <h3 className="text-base font-semibold text-[#1d1d1f] mb-1">{confirmDialog.title}</h3>
+              <p className="text-xs text-[#6e6e73] leading-relaxed mb-6">{confirmDialog.message}</p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDialog(null)}
+                  className="flex-1 min-h-[42px] py-2.5 bg-[#f5f5f7] text-[#1d1d1f] font-medium rounded-full text-xs"
+                >
+                  Huỷ
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmDialog.onConfirm}
+                  className={`flex-1 min-h-[42px] py-2.5 text-white font-medium rounded-full text-xs shadow-sm ${
+                    confirmDialog.destructive ? 'bg-[#ff3b30]' : 'bg-[#1d1d1f]'
+                  }`}
+                >
+                  {confirmDialog.confirmLabel || 'Xác nhận'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Apple Floating Toast (replaces window.alert) */}
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              key={toast.id}
+              initial={{ opacity: 0, y: -16, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -12, scale: 0.96 }}
+              transition={{ duration: 0.18 }}
+              className="fixed top-4 left-0 right-0 z-[90] flex justify-center px-4 pointer-events-none"
+            >
+              <div className="bg-white/95 backdrop-blur-xl border border-black/[0.08] shadow-[0_10px_30px_rgba(0,0,0,0.12)] rounded-full px-4 py-2.5 flex items-center gap-2 max-w-sm pointer-events-auto">
+                <span className={`material-symbols-rounded text-base ${
+                  toast.type === 'success' ? 'text-[#34c759]' : toast.type === 'error' ? 'text-[#ff3b30]' : 'text-[#0071e3]'
+                }`}>
+                  {toast.type === 'success' ? 'check_circle' : toast.type === 'error' ? 'error' : 'info'}
+                </span>
+                <span className="text-xs font-semibold text-[#1d1d1f]">{toast.message}</span>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </main>
     </div>
   );
 }

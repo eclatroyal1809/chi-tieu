@@ -1,6 +1,7 @@
 import path from 'path';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(({ mode }) => {
@@ -12,14 +13,15 @@ export default defineConfig(({ mode }) => {
       },
       plugins: [
         react(),
+        tailwindcss(),
         VitePWA({
-          registerType: 'autoUpdate',
+          registerType: 'prompt',
           manifest: {
             name: 'Me & Mèo Finance',
             short_name: 'Mèo Finance',
             description: 'Ứng dụng quản lý tài chính và công nợ cá nhân',
-            theme_color: '#f8fafc',
-            background_color: '#f8fafc',
+            theme_color: '#f5f5f7',
+            background_color: '#f5f5f7',
             display: 'standalone',
             icons: [
               {
@@ -38,7 +40,7 @@ export default defineConfig(({ mode }) => {
             maximumFileSizeToCacheInBytes: 6 * 1024 * 1024
           },
           devOptions: {
-            enabled: true
+            enabled: false
           }
         })
       ],
