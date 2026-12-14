@@ -54,26 +54,26 @@ export const MonthlyStats: React.FC<MonthlyStatsProps> = ({ transactions }) => {
   const currentMonthLabel = new Date().toLocaleDateString('vi-VN', { month: 'long', year: 'numeric' });
 
   return (
-    <div className="bg-white rounded-3xl p-5 shadow-[0_2px_20px_rgba(0,0,0,0.03)] border border-black/[0.05]">
+    <div className="bg-white rounded-[26px] p-5 sm:p-6 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
       <div className="flex justify-between items-baseline mb-4">
-        <h3 className="text-base font-semibold tracking-tight text-[#1d1d1f] capitalize">
+        <h3 className="text-[17px] font-semibold tracking-[-0.02em] text-[#1d1d1f] capitalize">
           {currentMonthLabel}
         </h3>
-        <span className="text-xs font-medium text-[#6e6e73]">Dòng tiền tháng</span>
+        <span className="text-xs font-medium text-[#86868b]">Dòng tiền tháng</span>
       </div>
 
       {/* Unboxed Clean Summary Row */}
-      <div className="grid grid-cols-2 gap-4 pb-4 mb-3 border-b border-black/[0.05]">
+      <div className="grid grid-cols-2 gap-4 pb-4 mb-3 border-b border-black/[0.06]">
         <div>
           <p className="text-xs font-medium text-[#6e6e73] mb-0.5">Thu nhập</p>
-          <p className="text-base font-semibold text-[#1d7a34] tracking-tight tabular-nums truncate">
+          <p className="text-[17px] font-semibold text-[#1b7f37] tracking-[-0.02em] tabular-nums truncate">
             {formatCurrency(totalIncome)}
           </p>
         </div>
 
-        <div className="border-l border-black/[0.05] pl-4">
+        <div className="border-l border-black/[0.06] pl-4">
           <p className="text-xs font-medium text-[#6e6e73] mb-0.5">Chi tiêu</p>
-          <p className="text-base font-semibold text-[#1d1d1f] tracking-tight tabular-nums truncate">
+          <p className="text-[17px] font-semibold text-[#1d1d1f] tracking-[-0.02em] tabular-nums truncate">
             {formatCurrency(totalExpense)}
           </p>
         </div>

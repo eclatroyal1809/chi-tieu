@@ -33,6 +33,20 @@ const formatShortWeekday = (nameOfDay: string) => {
     return name.substring(0, 2).toUpperCase();
 };
 
+const DatePickerTriggerButton = React.forwardRef<
+  HTMLButtonElement,
+  { value?: string; onClick?: () => void; placeholder?: string; className?: string }
+>(({ value, onClick, placeholder, className }, ref) => (
+  <button
+    type="button"
+    ref={ref}
+    onClick={onClick}
+    className={className}
+  >
+    {value || placeholder}
+  </button>
+));
+
 export default function App() {
   // State
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -536,6 +550,16 @@ export default function App() {
      if (amount >= 1000000) return (amount / 1000000).toFixed(1) + 'tr';
      if (amount >= 1000) return (amount / 1000).toFixed(0) + 'k';
      return amount;
+  };
+
+  const formatCompactSuggestion = (amount: number) => {
+    if (amount >= 1000000) {
+      return `${(amount / 1000000).toLocaleString('vi-VN', { maximumFractionDigits: 2 })}tr`;
+    }
+    if (amount >= 1000) {
+      return `${(amount / 1000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })}k`;
+    }
+    return `${amount}đ`;
   };
 
   const groupTransactionsByDate = (txs: Transaction[]) => {
@@ -1298,7 +1322,7 @@ export default function App() {
                 value={historySearch}
                 onChange={(e) => setHistorySearch(e.target.value)}
                 placeholder="Tìm nội dung hoặc tên ví..."
-                className="w-full bg-transparent text-xs font-medium text-[#1d1d1f] placeholder-[#6e6e73]/70 outline-none"
+                className="w-full bg-transparent text-base placeholder:text-xs font-medium text-[#1d1d1f] placeholder-[#6e6e73]/70 outline-none"
               />
               {historySearch && (
                 <button
@@ -1395,7 +1419,12 @@ export default function App() {
                       formatWeekDay={formatShortWeekday}
                       placeholderText="Chọn ngày"
                       isClearable
-                      className="w-full text-xs font-semibold text-[#1d1d1f] bg-transparent outline-none cursor-pointer"
+                      customInput={
+                        <DatePickerTriggerButton
+                          placeholder="Chọn ngày"
+                          className="w-full text-left text-xs font-semibold text-[#1d1d1f] bg-transparent outline-none cursor-pointer"
+                        />
+                      }
                     />
                   </div>
                   <div className="bg-[#f5f5f7] rounded-xl px-3 py-2 border border-black/[0.04]">
@@ -1408,7 +1437,12 @@ export default function App() {
                       formatWeekDay={formatShortWeekday}
                       placeholderText="Chọn ngày"
                       isClearable
-                      className="w-full text-xs font-semibold text-[#1d1d1f] bg-transparent outline-none cursor-pointer"
+                      customInput={
+                        <DatePickerTriggerButton
+                          placeholder="Chọn ngày"
+                          className="w-full text-left text-xs font-semibold text-[#1d1d1f] bg-transparent outline-none cursor-pointer"
+                        />
+                      }
                     />
                   </div>
                 </div>
@@ -1944,21 +1978,21 @@ export default function App() {
                   placeholder="Số tiền (VNĐ)" 
                   value={finForm.amount} 
                   onChange={e => setFinForm({...finForm, amount: formatNumberInput(e.target.value)})}
-                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-4 py-3 rounded-2xl text-sm font-semibold outline-none text-[#1d1d1f] tabular-nums"
+                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-4 py-3 rounded-2xl text-base placeholder:text-sm font-semibold outline-none text-[#1d1d1f] tabular-nums"
                 />
 
                 <div className="grid grid-cols-2 gap-2">
                   <select 
                     value={finForm.category} 
                     onChange={e => setFinForm({...finForm, category: e.target.value})}
-                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-3 rounded-2xl text-xs font-medium outline-none text-[#1d1d1f]"
+                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-3 rounded-2xl text-base font-medium outline-none text-[#1d1d1f]"
                   >
                     {FINANCE_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
                   </select>
                   <select 
                     value={finForm.accountId} 
                     onChange={e => setFinForm({...finForm, accountId: e.target.value as AccountType})}
-                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-3 rounded-2xl text-xs font-medium outline-none text-[#1d1d1f]"
+                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-3 rounded-2xl text-base font-medium outline-none text-[#1d1d1f]"
                   >
                     {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
                   </select>
@@ -1969,7 +2003,7 @@ export default function App() {
                   placeholder="Ghi chú giao dịch..." 
                   value={finForm.desc} 
                   onChange={e => setFinForm({...finForm, desc: e.target.value})}
-                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-4 py-3 rounded-2xl text-sm outline-none text-[#1d1d1f] placeholder-[#6e6e73]/70"
+                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-4 py-3 rounded-2xl text-base placeholder:text-sm outline-none text-[#1d1d1f] placeholder-[#6e6e73]/70"
                 />
 
                 <button 
@@ -2099,12 +2133,12 @@ export default function App() {
                     placeholder="Tên khách hàng *" 
                     value={ordForm.name} 
                     onChange={e => setOrdForm({...ordForm, name: e.target.value})}
-                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none text-[#1d1d1f]"
+                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3 py-2.5 rounded-xl text-base placeholder:text-xs outline-none text-[#1d1d1f]"
                   />
                   <select 
                     value={ordForm.channel} 
                     onChange={e => setOrdForm({...ordForm, channel: e.target.value})}
-                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none text-[#1d1d1f]"
+                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3 py-2.5 rounded-xl text-base outline-none text-[#1d1d1f]"
                   >
                     <option value="Shopee">Shopee</option>
                     <option value="Facebook">Facebook</option>
@@ -2120,14 +2154,14 @@ export default function App() {
                     placeholder="Số điện thoại" 
                     value={ordForm.phone} 
                     onChange={e => setOrdForm({...ordForm, phone: e.target.value})}
-                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none text-[#1d1d1f]"
+                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3 py-2.5 rounded-xl text-base placeholder:text-xs outline-none text-[#1d1d1f]"
                   />
                   <input 
                     type="text" 
                     placeholder="Địa chỉ giao hàng" 
                     value={ordForm.address} 
                     onChange={e => setOrdForm({...ordForm, address: e.target.value})}
-                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none text-[#1d1d1f]"
+                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3 py-2.5 rounded-xl text-base placeholder:text-xs outline-none text-[#1d1d1f]"
                   />
                 </div>
 
@@ -2144,7 +2178,7 @@ export default function App() {
                           <select 
                             value={it.productId} 
                             onChange={e => setOrdItems(ordItems.map((x, i) => i === idx ? {...x, productId: e.target.value} : x))}
-                            className={`flex-1 min-w-0 bg-[#f5f5f7] border px-3 py-2.5 rounded-xl text-xs outline-none truncate ${
+                            className={`flex-1 min-w-0 bg-[#f5f5f7] border px-3 py-2.5 rounded-xl text-base outline-none truncate ${
                               rowOverstock ? 'border-[#ff3b30] text-[#ff3b30]' : 'border-black/[0.04] text-[#1d1d1f]'
                             }`}
                           >
@@ -2161,7 +2195,7 @@ export default function App() {
                             placeholder="SL" 
                             value={it.qty} 
                             onChange={e => setOrdItems(ordItems.map((x, i) => i === idx ? {...x, qty: e.target.value} : x))}
-                            className={`w-16 shrink-0 bg-[#f5f5f7] border px-2 py-2.5 rounded-xl text-xs text-center outline-none tabular-nums ${
+                            className={`w-16 shrink-0 bg-[#f5f5f7] border px-2 py-2.5 rounded-xl text-base text-center outline-none tabular-nums ${
                               rowOverstock ? 'border-[#ff3b30] text-[#ff3b30] font-semibold' : 'border-black/[0.04] text-[#1d1d1f]'
                             }`}
                           />
@@ -2204,7 +2238,7 @@ export default function App() {
                       placeholder="0"
                       value={ordForm.deposit}
                       onChange={e => setOrdForm({...ordForm, deposit: formatNumberInput(e.target.value)})}
-                      className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3 py-2 rounded-xl text-xs font-semibold outline-none tabular-nums text-[#1d1d1f]"
+                      className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3 py-2 rounded-xl text-base font-semibold outline-none tabular-nums text-[#1d1d1f]"
                     />
                   </div>
                   <div>
@@ -2215,7 +2249,7 @@ export default function App() {
                       placeholder="0"
                       value={ordForm.shipping}
                       onChange={e => setOrdForm({...ordForm, shipping: formatNumberInput(e.target.value)})}
-                      className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3 py-2 rounded-xl text-xs font-semibold outline-none tabular-nums text-[#1d1d1f]"
+                      className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3 py-2 rounded-xl text-base font-semibold outline-none tabular-nums text-[#1d1d1f]"
                     />
                   </div>
                   <div>
@@ -2226,7 +2260,7 @@ export default function App() {
                       placeholder="0"
                       value={ordForm.voucher}
                       onChange={e => setOrdForm({...ordForm, voucher: formatNumberInput(e.target.value)})}
-                      className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3 py-2 rounded-xl text-xs font-semibold outline-none tabular-nums text-[#1d1d1f]"
+                      className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3 py-2 rounded-xl text-base font-semibold outline-none tabular-nums text-[#1d1d1f]"
                     />
                   </div>
                 </div>
@@ -2354,7 +2388,7 @@ export default function App() {
                       value={orderSearch}
                       onChange={e => setOrderSearch(e.target.value)}
                       placeholder="Tìm tên khách, SĐT, địa chỉ hoặc sản phẩm..."
-                      className="w-full bg-transparent text-xs font-medium text-[#1d1d1f] placeholder-[#6e6e73]/70 outline-none"
+                      className="w-full bg-transparent text-base placeholder:text-xs font-medium text-[#1d1d1f] placeholder-[#6e6e73]/70 outline-none"
                     />
                     {orderSearch && (
                       <button
@@ -2448,7 +2482,7 @@ export default function App() {
                           value={order.status || 'Chưa Gửi Hàng'}
                           onChange={(e) => handleUpdateOrderStatus(order.id, e.target.value)}
                           aria-label={`Đổi trạng thái đơn ${order.name}`}
-                          className="bg-[#f5f5f7] border border-black/[0.06] rounded-xl px-2.5 py-1.5 text-[11px] font-semibold text-[#1d1d1f] outline-none cursor-pointer"
+                          className="bg-[#f5f5f7] border border-black/[0.06] rounded-xl px-2.5 py-1.5 text-base font-semibold text-[#1d1d1f] outline-none cursor-pointer"
                         >
                           {ORDER_STATUSES.map(st => (
                             <option key={st} value={st}>{st}</option>
@@ -2488,7 +2522,7 @@ export default function App() {
                   placeholder="Tên sản phẩm" 
                   value={invForm.name} 
                   onChange={e => setInvForm({...invForm, name: e.target.value})}
-                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none"
+                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-base placeholder:text-xs outline-none"
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <input 
@@ -2497,7 +2531,7 @@ export default function App() {
                     placeholder="Giá nhập gốc" 
                     value={invForm.originalPrice} 
                     onChange={e => setInvForm({...invForm, originalPrice: formatNumberInput(e.target.value)})}
-                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none tabular-nums"
+                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-base placeholder:text-xs outline-none tabular-nums"
                   />
                   <input 
                     type="text"
@@ -2505,7 +2539,7 @@ export default function App() {
                     placeholder="Giá bán niêm yết" 
                     value={invForm.sellingPrice} 
                     onChange={e => setInvForm({...invForm, sellingPrice: formatNumberInput(e.target.value)})}
-                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none tabular-nums"
+                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-base placeholder:text-xs outline-none tabular-nums"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -2515,7 +2549,7 @@ export default function App() {
                     placeholder="Số lượng" 
                     value={invForm.stock} 
                     onChange={e => setInvForm({...invForm, stock: e.target.value})}
-                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none tabular-nums"
+                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-base placeholder:text-xs outline-none tabular-nums"
                   />
                   <button 
                     type="button"
@@ -2797,7 +2831,7 @@ export default function App() {
                                 <select 
                                     value={transferFrom} 
                                     onChange={(e) => setTransferFrom(e.target.value as AccountType)}
-                                    className="w-full bg-transparent font-semibold text-xs text-[#1d1d1f] outline-none"
+                                    className="w-full bg-transparent font-semibold text-base text-[#1d1d1f] outline-none"
                                 >
                                     {accounts.filter(a => a.id !== AccountType.TET_SAVING).map(acc => (
                                         <option key={acc.id} value={acc.id}>{acc.name}</option>
@@ -2809,7 +2843,7 @@ export default function App() {
                                 <select 
                                     value={transferTo} 
                                     onChange={(e) => setTransferTo(e.target.value as AccountType)}
-                                    className="w-full bg-transparent font-semibold text-xs text-[#0071e3] outline-none text-right"
+                                    className="w-full bg-transparent font-semibold text-base text-[#0071e3] outline-none text-right"
                                 >
                                     {accounts.filter(a => a.id !== AccountType.TET_SAVING).map(acc => (
                                         <option key={acc.id} value={acc.id} disabled={acc.id === transferFrom}>{acc.name}</option>
@@ -2998,8 +3032,12 @@ export default function App() {
                       locale={vi}
                       formatWeekDay={formatShortWeekday}
                       popperPlacement="bottom-end"
-                      className="w-[78px] text-xs font-semibold text-[#1d1d1f] outline-none bg-transparent cursor-pointer tabular-nums text-center"
                       wrapperClassName="!w-[78px] !inline-block"
+                      customInput={
+                        <DatePickerTriggerButton
+                          className="w-[78px] text-xs font-semibold text-[#1d1d1f] outline-none bg-transparent cursor-pointer tabular-nums text-center"
+                        />
+                      }
                     />
                   </div>
                   <button
@@ -3042,43 +3080,50 @@ export default function App() {
               </div>
 
               {/* Hero Amount Input */}
-              <div className="mb-2.5 text-center">
+              <div className="mb-2 text-center py-1">
                 <div className="inline-flex items-baseline justify-center">
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    autoFocus
-                    size={Math.max((qaAmount || '0').length, 1)}
-                    value={qaAmount}
-                    onChange={(e) => setQaAmount(formatNumberInput(e.target.value))}
-                    placeholder="0"
-                    className={`w-auto min-w-[1ch] max-w-[240px] text-[36px] leading-none font-semibold tracking-tight text-center outline-none bg-transparent placeholder-black/15 tabular-nums ${
-                      qaType === TransactionType.INCOME ? 'text-[#1d7a34]' : 'text-[#1d1d1f]'
-                    }`}
-                  />
-                  <span className="text-sm font-semibold text-[#6e6e73] ml-1.5">₫</span>
+                  <div className="inline-grid items-center justify-items-center">
+                    <span
+                      aria-hidden="true"
+                      className="col-start-1 row-start-1 invisible whitespace-pre text-[44px] sm:text-[48px] leading-none font-bold tracking-tight tabular-nums px-0.5 max-w-[280px] overflow-hidden"
+                    >
+                      {qaAmount || '0'}
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      size={1}
+                      value={qaAmount}
+                      onChange={(e) => setQaAmount(formatNumberInput(e.target.value))}
+                      placeholder="0"
+                      className={`col-start-1 row-start-1 w-full min-w-0 max-w-[280px] text-[44px] sm:text-[48px] leading-none font-bold tracking-tight text-center outline-none bg-transparent placeholder-black/15 tabular-nums ${
+                        qaType === TransactionType.INCOME ? 'text-[#1d7a34]' : 'text-[#1d1d1f]'
+                      }`}
+                    />
+                  </div>
+                  <span className="text-lg font-semibold text-[#6e6e73] ml-1.5">₫</span>
                 </div>
                 {qaAmount && (
-                  <p className="text-[11px] font-medium text-[#6e6e73] mt-1 tabular-nums">
+                  <p className="text-xs font-medium text-[#6e6e73] mt-1.5 tabular-nums">
                     {formatCurrency(parseSmartAmount(qaAmount))}
                   </p>
                 )}
               </div>
 
-              {/* Smart Amount Suggestions */}
-              <div className="flex items-center justify-center gap-1.5 overflow-x-auto no-scrollbar py-1 px-0.5 flex-wrap mb-4">
+              {/* Compact Smart Amount Suggestions */}
+              <div className="flex items-center justify-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-0.5 flex-wrap mb-4">
                 {getAmountSuggestions(qaAmount).map((sugg) => (
                   <button
                     key={sugg}
                     type="button"
                     onClick={() => setQaAmount(formatNumberInput(sugg.toString()))}
-                    className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all active:scale-95 border tabular-nums ${
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-all active:scale-95 border tabular-nums ${
                       parseSmartAmount(qaAmount) === sugg
-                        ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-sm'
-                        : 'bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#1d1d1f] border-black/[0.04]'
+                        ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-xs'
+                        : 'bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#48484a] border-black/[0.04]'
                     }`}
                   >
-                    {formatCurrency(sugg)}
+                    {formatCompactSuggestion(sugg)}
                   </button>
                 ))}
               </div>
@@ -3099,7 +3144,7 @@ export default function App() {
                           ? 'Nguồn thu nhập (Lương, thưởng...)'
                           : 'Nội dung chi tiêu (Cà phê, đi chợ...)'
                       }
-                      className="w-full text-sm font-medium text-[#1d1d1f] placeholder-[#6e6e73]/70 outline-none bg-transparent py-0.5"
+                      className="w-full text-base placeholder:text-sm font-medium text-[#1d1d1f] placeholder-[#6e6e73]/70 outline-none bg-transparent py-0.5"
                     />
                     {qaDesc && (
                       <button
@@ -3395,7 +3440,7 @@ export default function App() {
                                 type="text"
                                 value={editDesc}
                                 onChange={(e) => setEditDesc(e.target.value)}
-                                className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-4 py-3 text-sm font-medium text-[#1d1d1f] outline-none"
+                                className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-4 py-3 text-base placeholder:text-sm font-medium text-[#1d1d1f] outline-none"
                             />
                         </div>
 
@@ -3463,8 +3508,12 @@ export default function App() {
                                 dateFormat="dd/MM/yyyy"
                                 locale={vi}
                                 formatWeekDay={formatShortWeekday}
-                                className="w-full text-sm font-medium text-[#1d1d1f] bg-transparent outline-none cursor-pointer"
                                 wrapperClassName="flex-1"
+                                customInput={
+                                  <DatePickerTriggerButton
+                                    className="w-full text-left text-sm font-medium text-[#1d1d1f] bg-transparent outline-none cursor-pointer"
+                                  />
+                                }
                               />
                             </div>
                         </div>
@@ -3505,7 +3554,7 @@ export default function App() {
                     type="text"
                     value={editProdForm.name}
                     onChange={(e) => setEditProdForm({ ...editProdForm, name: e.target.value })}
-                    className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-4 py-3 text-sm font-medium text-[#1d1d1f] outline-none"
+                    className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-4 py-3 text-base placeholder:text-sm font-medium text-[#1d1d1f] outline-none"
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-2">
@@ -3516,7 +3565,7 @@ export default function App() {
                       inputMode="numeric"
                       value={editProdForm.originalPrice}
                       onChange={(e) => setEditProdForm({ ...editProdForm, originalPrice: formatNumberInput(e.target.value) })}
-                      className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-[#1d1d1f] outline-none tabular-nums"
+                      className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-3.5 py-2.5 text-base font-semibold text-[#1d1d1f] outline-none tabular-nums"
                     />
                   </div>
                   <div>
@@ -3526,7 +3575,7 @@ export default function App() {
                       inputMode="numeric"
                       value={editProdForm.sellingPrice}
                       onChange={(e) => setEditProdForm({ ...editProdForm, sellingPrice: formatNumberInput(e.target.value) })}
-                      className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-3.5 py-2.5 text-sm font-semibold text-[#1d1d1f] outline-none tabular-nums"
+                      className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-3.5 py-2.5 text-base font-semibold text-[#1d1d1f] outline-none tabular-nums"
                     />
                   </div>
                 </div>
@@ -3537,7 +3586,7 @@ export default function App() {
                     min={0}
                     value={editProdForm.stock}
                     onChange={(e) => setEditProdForm({ ...editProdForm, stock: e.target.value })}
-                    className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-4 py-2.5 text-sm font-semibold text-[#1d1d1f] outline-none tabular-nums"
+                    className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-4 py-2.5 text-base font-semibold text-[#1d1d1f] outline-none tabular-nums"
                   />
                 </div>
               </div>

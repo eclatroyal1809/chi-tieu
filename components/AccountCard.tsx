@@ -81,26 +81,29 @@ export const AccountCard: React.FC<AccountCardProps> = ({ account, onSelect }) =
     <button
       type="button"
       onClick={onSelect}
-      className="w-full min-h-[58px] px-4 py-3 text-left flex items-center justify-between gap-3 hover:bg-black/[0.02] active:bg-black/[0.04] transition-colors group"
+      className="relative w-full min-h-[114px] rounded-[22px] bg-white shadow-[0_1px_3px_rgba(0,0,0,0.04)] hover:shadow-[0_6px_20px_rgba(0,0,0,0.06)] active:scale-[0.97] transition-all duration-150 overflow-hidden text-left p-4 flex flex-col justify-between group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0071e3]"
     >
-      <div className="flex items-center gap-3 min-w-0">
+      {/* Subtle Top Bank Accent Hairline */}
+      <div className={`absolute top-0 inset-x-0 h-[2.5px] ${theme.ribbonClass} opacity-85`} />
+
+      <div className="flex items-center justify-between gap-2 w-full">
         <div
-          className={`w-9 h-9 rounded-xl flex items-center justify-center border ${theme.chipClass} shrink-0`}
+          className={`w-8 h-8 rounded-[10px] flex items-center justify-center ${theme.chipClass} border-0 shrink-0`}
         >
           <span className="material-symbols-rounded text-[18px]">{account.icon || 'credit_card'}</span>
         </div>
-        <span className="text-[15px] font-medium tracking-tight text-[#1d1d1f] truncate">
-          {account.name}
+        <span className="material-symbols-rounded text-[18px] text-[#c7c7cc] group-hover:text-[#6e6e73] group-hover:translate-x-0.5 transition-all shrink-0">
+          chevron_right
         </span>
       </div>
 
-      <div className="flex items-center gap-1.5 shrink-0">
-        <span className="text-[15px] font-semibold tracking-tight text-[#1d1d1f] tabular-nums">
+      <div className="min-w-0 pt-2">
+        <p className="text-[13px] font-medium text-[#6e6e73] truncate leading-snug">
+          {account.name}
+        </p>
+        <p className="text-[16px] sm:text-[17px] font-semibold tracking-[-0.025em] text-[#1d1d1f] tabular-nums truncate mt-0.5">
           {formatCurrency(account.balance)}
-        </span>
-        <span className="material-symbols-rounded text-lg text-[#86868b] group-hover:translate-x-0.5 transition-transform">
-          chevron_right
-        </span>
+        </p>
       </div>
     </button>
   );

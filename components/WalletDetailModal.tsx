@@ -205,15 +205,15 @@ export const WalletDetailModal: React.FC<WalletDetailModalProps> = ({
             </button>
           </div>
 
-          {/* Balance Hero + Inline Balance Edit */}
-          <div className="bg-[#f5f5f7] rounded-2xl p-4 border border-black/[0.04] space-y-3">
+          {/* Balance Hero + Inline Balance Edit (Hairline Apple Wallet Pass Style) */}
+          <div className="space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73] mb-1">
+                <p className="text-xs font-medium text-[#6e6e73] mb-1">
                   Số dư khả dụng
                 </p>
                 {!isEditingBalance ? (
-                  <p className="text-2xl sm:text-[28px] font-semibold tracking-tight text-[#1d1d1f] tabular-nums">
+                  <p className="text-[30px] leading-tight font-bold tracking-[-0.03em] text-[#1d1d1f] tabular-nums">
                     {formatCurrency(account.balance)}
                   </p>
                 ) : (
@@ -231,7 +231,7 @@ export const WalletDetailModal: React.FC<WalletDetailModalProps> = ({
                           setBalanceInput(formatNumberInput(Math.max(0, Math.round(account.balance)).toString()));
                         }
                       }}
-                      className="w-full max-w-[200px] bg-white border border-black/15 rounded-xl px-3 py-2 text-lg font-semibold text-[#1d1d1f] tabular-nums outline-none focus:border-[#0071e3]"
+                      className="w-full max-w-[200px] bg-[#f2f2f7] rounded-xl px-3 py-2 text-lg font-semibold text-[#1d1d1f] tabular-nums outline-none focus:ring-2 focus:ring-[#0071e3]"
                     />
                     <span className="text-xs font-semibold text-[#6e6e73]">₫</span>
                   </div>
@@ -245,9 +245,9 @@ export const WalletDetailModal: React.FC<WalletDetailModalProps> = ({
                     setBalanceInput(formatNumberInput(Math.max(0, Math.round(account.balance)).toString()));
                     setIsEditingBalance(true);
                   }}
-                  className="min-h-[36px] px-3 py-1.5 rounded-full bg-white border border-black/[0.07] hover:bg-black/[0.04] text-xs font-semibold text-[#1d1d1f] flex items-center gap-1 shadow-xs active:scale-95 transition-all shrink-0"
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-[#f2f2f7] hover:bg-[#e5e5ea] text-xs font-semibold text-[#0071e3] flex items-center gap-1 active:scale-95 transition-all shrink-0"
                 >
-                  <span className="material-symbols-rounded text-sm text-[#0071e3]">edit</span>
+                  <span className="material-symbols-rounded text-sm">edit</span>
                   Sửa số dư
                 </button>
               ) : (
@@ -256,7 +256,7 @@ export const WalletDetailModal: React.FC<WalletDetailModalProps> = ({
                     type="button"
                     disabled={isSavingBalance}
                     onClick={() => setIsEditingBalance(false)}
-                    className="min-h-[36px] px-3 py-1.5 rounded-full bg-white border border-black/[0.08] text-xs font-medium text-[#6e6e73]"
+                    className="min-h-[38px] px-3 py-1.5 rounded-full bg-[#f2f2f7] text-xs font-medium text-[#6e6e73]"
                   >
                     Huỷ
                   </button>
@@ -264,7 +264,7 @@ export const WalletDetailModal: React.FC<WalletDetailModalProps> = ({
                     type="button"
                     disabled={isSavingBalance}
                     onClick={handleSaveBalance}
-                    className="min-h-[36px] px-3.5 py-1.5 rounded-full bg-[#1d1d1f] text-white text-xs font-semibold disabled:opacity-50"
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-full bg-[#1d1d1f] text-white text-xs font-semibold disabled:opacity-50"
                   >
                     {isSavingBalance ? 'Đang lưu...' : 'Lưu'}
                   </button>
@@ -274,7 +274,7 @@ export const WalletDetailModal: React.FC<WalletDetailModalProps> = ({
 
             {/* Share bar */}
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] font-medium text-[#6e6e73]">
+              <div className="flex items-center justify-between text-xs font-medium text-[#6e6e73]">
                 <span>Tỉ trọng tổng tài sản</span>
                 <span className="font-semibold text-[#1d1d1f] tabular-nums">{sharePercent}%</span>
               </div>
@@ -287,18 +287,18 @@ export const WalletDetailModal: React.FC<WalletDetailModalProps> = ({
             </div>
           </div>
 
-          {/* Monthly Cashflow Grid */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className="bg-[#f5f5f7] rounded-2xl p-3.5 border border-black/[0.04]">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73] mb-1">
+          {/* Hairline Monthly Cashflow Strip */}
+          <div className="grid grid-cols-2 divide-x divide-black/[0.06] py-3 border-y border-black/[0.06]">
+            <div className="pr-3">
+              <p className="text-xs font-medium text-[#6e6e73] mb-0.5">
                 Vào ví tháng này
               </p>
-              <p className="text-base font-semibold text-[#1d7a34] tabular-nums">
+              <p className="text-base font-semibold text-[#1b7f37] tabular-nums">
                 +{formatCurrency(walletStats.monthlyInflow)}
               </p>
             </div>
-            <div className="bg-[#f5f5f7] rounded-2xl p-3.5 border border-black/[0.04]">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73] mb-1">
+            <div className="pl-4">
+              <p className="text-xs font-medium text-[#6e6e73] mb-0.5">
                 Ra ví tháng này
               </p>
               <p className="text-base font-semibold text-[#1d1d1f] tabular-nums">
@@ -312,7 +312,7 @@ export const WalletDetailModal: React.FC<WalletDetailModalProps> = ({
             <button
               type="button"
               onClick={() => onTransferFromWallet(account.id)}
-              className="min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-[#f5f5f7] hover:bg-[#e8e8ed] border border-black/[0.05] text-[#1d1d1f] text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all"
+              className="min-h-[44px] px-3.5 py-2.5 rounded-full bg-[#f2f2f7] hover:bg-[#e5e5ea] text-[#1d1d1f] text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all"
             >
               <span className="material-symbols-rounded text-base text-[#0071e3]">swap_horiz</span>
               <span>Chuyển từ ví này</span>
@@ -320,10 +320,10 @@ export const WalletDetailModal: React.FC<WalletDetailModalProps> = ({
             <button
               type="button"
               onClick={() => onQuickExpenseOrTopUp(account.id)}
-              className="min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-[#1d1d1f] hover:bg-black text-white text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all shadow-sm"
+              className="min-h-[44px] px-3.5 py-2.5 rounded-full bg-[#1d1d1f] hover:bg-black text-white text-xs font-semibold flex items-center justify-center gap-1.5 active:scale-[0.98] transition-all"
             >
               <span className="material-symbols-rounded text-base">
-                {isSavingAccount ? 'savings' : 'add_circle'}
+                {isSavingAccount ? 'savings' : 'add'}
               </span>
               <span>{isSavingAccount ? 'Nạp vào Tiết kiệm' : 'Ghi chi tiêu ví này'}</span>
             </button>
@@ -332,21 +332,21 @@ export const WalletDetailModal: React.FC<WalletDetailModalProps> = ({
           {/* Recent Transactions for this Wallet */}
           <div className="space-y-2.5 pt-1">
             <div className="flex items-center justify-between px-0.5">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73]">
+              <p className="text-xs font-semibold text-[#6e6e73]">
                 Giao dịch gần đây của ví
               </p>
-              <span className="text-[11px] font-medium text-[#6e6e73] tabular-nums">
+              <span className="text-xs font-medium text-[#86868b] tabular-nums">
                 {walletStats.recentTxs.length} / {walletStats.totalWalletTxCount}
               </span>
             </div>
 
             {walletStats.recentTxs.length === 0 ? (
-              <div className="bg-[#f5f5f7] rounded-2xl p-6 text-center border border-black/[0.04]">
+              <div className="bg-[#f2f2f7] rounded-2xl p-6 text-center">
                 <span className="material-symbols-rounded text-2xl text-[#86868b] mb-1">receipt_long</span>
                 <p className="text-xs font-medium text-[#6e6e73]">Chưa có giao dịch nào phát sinh trên ví này.</p>
               </div>
             ) : (
-              <div className="bg-[#f5f5f7] rounded-2xl border border-black/[0.04] divide-y divide-black/[0.05] overflow-hidden">
+              <div className="bg-[#f2f2f7] rounded-2xl divide-y divide-black/[0.05] overflow-hidden">
                 {walletStats.recentTxs.map((tx) => {
                   const { sign, isPositive, isNeutral } = getTxSignAndColor(tx);
                   const dateLabel = new Date(tx.date).toLocaleDateString('vi-VN');
@@ -363,10 +363,10 @@ export const WalletDetailModal: React.FC<WalletDetailModalProps> = ({
                         <div
                           className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
                             isPositive
-                              ? 'bg-[#34c759]/15 text-[#1d7a34]'
+                              ? 'bg-[#34c759]/15 text-[#1b7f37]'
                               : tx.type === TransactionType.TRANSFER
                               ? 'bg-[#0071e3]/12 text-[#0071e3]'
-                              : 'bg-white text-[#1d1d1f] border border-black/[0.06]'
+                              : 'bg-white text-[#1d1d1f]'
                           }`}
                         >
                           <span className="material-symbols-rounded text-sm">
@@ -391,7 +391,7 @@ export const WalletDetailModal: React.FC<WalletDetailModalProps> = ({
                         <p
                           className={`text-[13px] font-semibold tabular-nums ${
                             isPositive
-                              ? 'text-[#1d7a34]'
+                              ? 'text-[#1b7f37]'
                               : isNeutral
                               ? 'text-[#6e6e73]'
                               : 'text-[#1d1d1f]'
@@ -410,7 +410,7 @@ export const WalletDetailModal: React.FC<WalletDetailModalProps> = ({
             <button
               type="button"
               onClick={() => onViewHistoryForWallet(account.id)}
-              className="w-full min-h-[44px] py-2.5 rounded-full bg-white hover:bg-[#f5f5f7] border border-black/[0.08] text-xs font-semibold text-[#0071e3] flex items-center justify-center gap-1 active:scale-[0.98] transition-all"
+              className="w-full min-h-[44px] py-2.5 rounded-full bg-[#f2f2f7] hover:bg-[#e5e5ea] text-xs font-semibold text-[#0071e3] flex items-center justify-center gap-1 active:scale-[0.98] transition-all"
             >
               <span>Xem tất cả trong Lịch sử</span>
               <span className="material-symbols-rounded text-sm">arrow_forward</span>

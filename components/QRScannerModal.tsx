@@ -562,7 +562,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
                   <select
                     value={selectedBankCode}
                     onChange={(e) => setSelectedBankCode(e.target.value)}
-                    className="w-full bg-white border border-black/[0.06] rounded-xl px-3 py-2 text-xs font-semibold text-[#1d1d1f] outline-none"
+                    className="w-full bg-white border border-black/[0.06] rounded-xl px-3 py-2 text-base font-semibold text-[#1d1d1f] outline-none"
                   >
                     {VIETNAM_BANKS.map((b) => (
                       <option key={b.code} value={b.code}>
@@ -581,7 +581,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
                       value={accountNumber}
                       onChange={(e) => setAccountNumber(e.target.value.replace(/\s+/g, ''))}
                       placeholder="Nhập số tài khoản thụ hưởng"
-                      className="w-full bg-white border border-black/[0.06] rounded-xl px-3 py-2 text-xs font-semibold text-[#1d1d1f] outline-none font-mono tracking-wider"
+                      className="w-full bg-white border border-black/[0.06] rounded-xl px-3 py-2 text-base font-semibold text-[#1d1d1f] outline-none font-mono tracking-wider placeholder:text-xs placeholder:font-sans"
                     />
                   </div>
                   {accountNumber && (
@@ -668,7 +668,7 @@ export const QRScannerModal: React.FC<QRScannerModalProps> = ({
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="Lời nhắn chuyển tiền"
-                  className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-4 py-3 text-xs font-medium text-[#1d1d1f] outline-none"
+                  className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-4 py-3 text-base font-medium text-[#1d1d1f] placeholder:text-sm outline-none"
                 />
               </div>
 

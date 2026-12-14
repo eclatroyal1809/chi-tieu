@@ -10,7 +10,16 @@
     background-color: #f5f5f7;
     color: #1d1d1f;
     -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    touch-action: manipulation;
+    overflow-x: hidden;
     letter-spacing: -0.012em;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  textarea,
+  select {
+    font-size: 16px;
   }
 
   .material-symbols-rounded {
