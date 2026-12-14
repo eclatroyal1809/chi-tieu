@@ -15,7 +15,6 @@ export const MonthlyStats: React.FC<MonthlyStatsProps> = ({ transactions }) => {
     const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
     const dataMap = new Map<number, { day: number; income: number; expense: number }>();
 
-    // Initialize all days with 0
     for (let i = 1; i <= daysInMonth; i++) {
       dataMap.set(i, { day: i, income: 0, expense: 0 });
     }
@@ -55,91 +54,84 @@ export const MonthlyStats: React.FC<MonthlyStatsProps> = ({ transactions }) => {
   const currentMonthLabel = new Date().toLocaleDateString('vi-VN', { month: 'long', year: 'numeric' });
 
   return (
-    <div className="bg-white rounded-3xl p-5 shadow-[0_4px_24px_rgba(0,0,0,0.04)] border border-black/[0.05] relative overflow-hidden">
-      {/* Header */}
-      <div className="flex justify-between items-center mb-5">
+    <div className="bg-white rounded-3xl p-5 shadow-[0_2px_20px_rgba(0,0,0,0.03)] border border-black/[0.05]">
+      <div className="flex justify-between items-baseline mb-4">
+        <h3 className="text-base font-semibold tracking-tight text-[#1d1d1f] capitalize">
+          {currentMonthLabel}
+        </h3>
+        <span className="text-xs font-medium text-[#6e6e73]">Dòng tiền tháng</span>
+      </div>
+
+      {/* Unboxed Clean Summary Row */}
+      <div className="grid grid-cols-2 gap-4 pb-4 mb-3 border-b border-black/[0.05]">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#86868b]">Phân tích tài chính</p>
-          <h3 className="text-base font-semibold text-[#1d1d1f] capitalize">{currentMonthLabel}</h3>
+          <p className="text-xs font-medium text-[#6e6e73] mb-0.5">Thu nhập</p>
+          <p className="text-base font-semibold text-[#1d7a34] tracking-tight tabular-nums truncate">
+            {formatCurrency(totalIncome)}
+          </p>
         </div>
-        <div className="flex items-center gap-1.5 text-xs font-medium text-[#86868b] bg-[#f5f5f7] px-2.5 py-1 rounded-full">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#0071e3]"></span>
-          <span>Chi tiêu theo ngày</span>
+
+        <div className="border-l border-black/[0.05] pl-4">
+          <p className="text-xs font-medium text-[#6e6e73] mb-0.5">Chi tiêu</p>
+          <p className="text-base font-semibold text-[#1d1d1f] tracking-tight tabular-nums truncate">
+            {formatCurrency(totalExpense)}
+          </p>
         </div>
       </div>
 
-      {/* Apple Summary Metrics */}
-      <div className="grid grid-cols-2 gap-3 mb-5">
-        <div className="bg-[#f5f5f7] rounded-2xl p-3.5 border border-black/[0.03]">
-          <div className="flex items-center gap-1.5 mb-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#34c759]"></span>
-            <p className="text-[11px] font-semibold text-[#86868b] uppercase tracking-wide">Thu nhập</p>
-          </div>
-          <p className="text-base font-semibold text-[#1d1d1f] tracking-tight truncate">{formatCurrency(totalIncome)}</p>
-        </div>
-        
-        <div className="bg-[#f5f5f7] rounded-2xl p-3.5 border border-black/[0.03]">
-          <div className="flex items-center gap-1.5 mb-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#ff3b30]"></span>
-            <p className="text-[11px] font-semibold text-[#86868b] uppercase tracking-wide">Chi tiêu</p>
-          </div>
-          <p className="text-base font-semibold text-[#1d1d1f] tracking-tight truncate">{formatCurrency(totalExpense)}</p>
-        </div>
-      </div>
-
-      {/* Chart */}
-      <div className="h-36 w-full min-w-0 -ml-3">
-        <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={144}>
+      {/* Clean Area Sparkline */}
+      <div className="h-32 w-full min-w-0 -ml-3">
+        <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={128}>
           <AreaChart data={chartData} margin={{ top: 5, right: 10, left: 0, bottom: 0 }}>
             <defs>
               <linearGradient id="appleIncomeGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#34c759" stopOpacity={0.25}/>
-                <stop offset="95%" stopColor="#34c759" stopOpacity={0}/>
+                <stop offset="5%" stopColor="#34c759" stopOpacity={0.22} />
+                <stop offset="95%" stopColor="#34c759" stopOpacity={0} />
               </linearGradient>
               <linearGradient id="appleExpenseGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#0071e3" stopOpacity={0.2}/>
-                <stop offset="95%" stopColor="#0071e3" stopOpacity={0}/>
+                <stop offset="5%" stopColor="#0071e3" stopOpacity={0.18} />
+                <stop offset="95%" stopColor="#0071e3" stopOpacity={0} />
               </linearGradient>
             </defs>
-            <XAxis 
-              dataKey="day" 
-              axisLine={false} 
-              tickLine={false} 
-              tick={{ fontSize: 10, fill: '#86868b' }} 
+            <XAxis
+              dataKey="day"
+              axisLine={false}
+              tickLine={false}
+              tick={{ fontSize: 10, fill: '#86868b' }}
               interval={4}
             />
             <YAxis hide domain={[0, 'auto']} />
-            <Tooltip 
-              contentStyle={{ 
-                backgroundColor: 'rgba(255, 255, 255, 0.95)',
+            <Tooltip
+              contentStyle={{
+                backgroundColor: 'rgba(255, 255, 255, 0.96)',
                 backdropFilter: 'blur(10px)',
-                borderRadius: '14px', 
-                border: '1px solid rgba(0, 0, 0, 0.06)', 
+                borderRadius: '14px',
+                border: '1px solid rgba(0, 0, 0, 0.06)',
                 color: '#1d1d1f',
                 fontSize: '12px',
                 padding: '8px 12px',
-                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.08)'
+                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.08)',
               }}
               itemStyle={{ color: '#1d1d1f', padding: '2px 0' }}
               formatter={(value: number) => [formatCurrency(value), '']}
               labelFormatter={(label) => `Ngày ${label}`}
             />
-            <Area 
-              type="monotone" 
-              dataKey="income" 
-              stroke="#34c759" 
+            <Area
+              type="monotone"
+              dataKey="income"
+              stroke="#34c759"
               strokeWidth={1.5}
-              fillOpacity={1} 
-              fill="url(#appleIncomeGrad)" 
+              fillOpacity={1}
+              fill="url(#appleIncomeGrad)"
               name="Thu"
             />
-            <Area 
-              type="monotone" 
-              dataKey="expense" 
-              stroke="#0071e3" 
+            <Area
+              type="monotone"
+              dataKey="expense"
+              stroke="#0071e3"
               strokeWidth={2}
-              fillOpacity={1} 
-              fill="url(#appleExpenseGrad)" 
+              fillOpacity={1}
+              fill="url(#appleExpenseGrad)"
               name="Chi"
             />
           </AreaChart>

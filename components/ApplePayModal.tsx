@@ -82,7 +82,7 @@ export const ApplePayModal: React.FC<ApplePayModalProps> = ({ isOpen, onClose })
                   1
                 </span>
                 <p className="text-xs text-[#1d1d1f]">
-                  Mở app <strong>Phím tắt (Shortcuts)</strong> trên iPhone $\rightarrow$ Chọn tab <strong>Tự động hóa (Automation)</strong>.
+                  Mở app <strong>Phím tắt (Shortcuts)</strong> trên iPhone → Chọn tab <strong>Tự động hóa (Automation)</strong>.
                 </p>
               </div>
 
@@ -91,7 +91,7 @@ export const ApplePayModal: React.FC<ApplePayModalProps> = ({ isOpen, onClose })
                   2
                 </span>
                 <p className="text-xs text-[#1d1d1f]">
-                  Bấm dấu <strong>+</strong> $\rightarrow$ Chọn <strong>Giao dịch (Transaction)</strong> $\rightarrow$ Chọn thẻ <strong>Techcombank</strong> hoặc <strong>MB Bank</strong>.
+                  Bấm dấu <strong>+</strong> → Chọn <strong>Giao dịch (Transaction)</strong> → Chọn thẻ <strong>Techcombank</strong> hoặc <strong>MB Bank</strong>.
                 </p>
               </div>
 
@@ -100,7 +100,7 @@ export const ApplePayModal: React.FC<ApplePayModalProps> = ({ isOpen, onClose })
                   3
                 </span>
                 <p className="text-xs text-[#1d1d1f]">
-                  Chọn <strong>Chạy ngay lập tức (Run Immediately)</strong> $\rightarrow$ Thêm tác vụ <strong>Mở URL (Open URLs)</strong>.
+                  Chọn <strong>Chạy ngay lập tức (Run Immediately)</strong> → Thêm tác vụ <strong>Mở URL (Open URLs)</strong>.
                 </p>
               </div>
 

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { AccountType, Account, Transaction, SplitType, TransactionType, ShopProduct, ShopOrder } from './types';
 import { INITIAL_ACCOUNTS, SPLIT_OPTIONS, MEO_NAME } from './constants';
 import { AccountCard } from './components/AccountCard';
+import { WalletDetailModal } from './components/WalletDetailModal';
 import { BillGenerator } from './components/BillGenerator';
 import { MonthlyStats } from './components/MonthlyStats';
 import { QRScannerModal } from './components/QRScannerModal';
@@ -61,6 +62,14 @@ export default function App() {
   const [showQRScanner, setShowQRScanner] = useState(false);
   const [showApplePayGuide, setShowApplePayGuide] = useState(false);
   const [showBackupModal, setShowBackupModal] = useState(false);
+
+  // Less-is-more UI Sheet & Progressive Disclosure States
+  const [inspectingWalletId, setInspectingWalletId] = useState<AccountType | null>(null);
+  const [showQuickAddSheet, setShowQuickAddSheet] = useState(false);
+  const [showUtilitiesMenu, setShowUtilitiesMenu] = useState(false);
+  const [showHistoryFilters, setShowHistoryFilters] = useState(false);
+  const [showShopFinanceForm, setShowShopFinanceForm] = useState(false);
+  const [showShopInventoryForm, setShowShopInventoryForm] = useState(false);
 
   // Unified Apple Toast & Confirm Sheet State (replaces browser alert/confirm)
   const [toast, setToast] = useState<{ id: number; message: string; type: 'success' | 'error' | 'info' } | null>(null);
@@ -332,6 +341,7 @@ export default function App() {
 
       if (amountParam || descParam) {
         setActiveTab('home');
+        setShowQuickAddSheet(true);
         // Clean URL params cleanly without reloading
         window.history.replaceState({}, '', window.location.pathname);
       }
@@ -378,7 +388,11 @@ export default function App() {
     }, 0);
   
   const meoDebt = transactionDebt - BASE_FEE;
-  const isCredit = meoDebt < 0; 
+  const isCredit = meoDebt < 0;
+  const inspectingWallet = useMemo(
+    () => (inspectingWalletId ? accounts.find((a) => a.id === inspectingWalletId) || null : null),
+    [accounts, inspectingWalletId]
+  );
 
   // Helpers
   const formatNumberInput = (value: string) => {
@@ -791,6 +805,7 @@ export default function App() {
         setQaAmount('');
         setQaSplit(SplitType.SHARED);
         setQaDate(new Date());
+        setShowQuickAddSheet(false);
         showToast(qaType === TransactionType.INCOME ? 'Đã lưu khoản thu nhập' : 'Đã lưu giao dịch chi tiêu', 'success');
     } catch (error) {
         console.error("Error adding transaction", error);
@@ -972,7 +987,7 @@ export default function App() {
 
   // Auto-backup snapshot to localStorage on data change (Zero data loss guarantee)
   useEffect(() => {
-    if (accounts.length > 0 && transactions.length > 0) {
+    if (accounts.length > 0 && (transactions.length > 0 || shopFinances.length > 0 || orders.length > 0 || products.length > 0)) {
       try {
         const snapshot = {
           version: '1.0',
@@ -1002,7 +1017,7 @@ export default function App() {
         // Ignore quota limits
       }
     }
-  }, [accounts, transactions, products, orders]);
+  }, [accounts, transactions, products, combos, orders, shopFinances, totalBalance]);
 
   // Handle Restore Data from JSON Backup
   const handleRestoreData = async (restoredData: {
@@ -1052,333 +1067,115 @@ export default function App() {
 
   // --- RENDERS ---
 
-  // HOME SCREEN (Apple Wallet & Less-is-more aesthetic)
+  // HOME SCREEN (Apple "Less is more" Minimalist Canvas)
   const renderHome = () => {
     const visibleAccounts = accounts.filter(a => a.id !== AccountType.TET_SAVING);
 
     return (
-      <div className="space-y-5 pb-28 pt-2">
-        {/* Apple Frosted Titanium Hero Card (Clean White, No Dark Box) */}
-        <div className="relative overflow-hidden rounded-[28px] bg-white border border-black/[0.06] p-6 text-[#1d1d1f] shadow-[0_8px_30px_rgba(0,0,0,0.04)]">
-          {/* Subtle Apple pearl metallic sheen */}
-          <div className="absolute top-0 right-0 w-64 h-64 bg-gradient-to-bl from-black/[0.02] to-transparent rounded-full -mr-20 -mt-20 pointer-events-none"></div>
-          
-          <div className="relative z-10">
-            <div className="flex justify-between items-center gap-2 mb-2">
-              <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-widest">Tổng tài sản</p>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button 
-                  onClick={() => setShowQRScanner(true)}
-                  className="h-[38px] px-3 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] border border-black/[0.05] flex items-center gap-1.5 text-[#1d1d1f] active:scale-95 transition-all text-xs font-semibold shadow-sm whitespace-nowrap"
-                  title="Quét mã QR để chuyển tiền"
-                >
-                  <span className="material-symbols-rounded text-base text-[#0071e3]">qr_code_scanner</span>
-                  <span>Quét QR</span>
-                </button>
-                <button 
-                  onClick={() => setShowBill(true)}
-                  className="w-[38px] h-[38px] rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] border border-black/[0.05] flex items-center justify-center text-[#1d1d1f] active:scale-95 transition-all shadow-sm shrink-0"
-                  title="Xem hoá đơn quyết toán"
-                >
-                  <span className="material-symbols-rounded text-base">receipt_long</span>
-                </button>
-                <button 
-                  onClick={() => setShowBackupModal(true)}
-                  className="w-[38px] h-[38px] rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] border border-black/[0.05] flex items-center justify-center text-[#1d1d1f] active:scale-95 transition-all shadow-sm shrink-0"
-                  title="Sao lưu & Phục hồi dữ liệu (JSON)"
-                >
-                  <span className="material-symbols-rounded text-base text-[#34c759]">cloud_sync</span>
-                </button>
-              </div>
-            </div>
-
-            <h1 className="text-[32px] leading-tight sm:text-4xl font-semibold tracking-tight text-[#1d1d1f] tabular-nums mb-5">{formatCurrency(totalBalance)}</h1>
-
-            {/* Mèo Debt / Credit Status Bar */}
-            <div className="bg-[#f5f5f7] rounded-2xl p-3 border border-black/[0.04] flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
-                  isCredit ? 'bg-[#34c759]/15 text-[#34c759]' : 'bg-[#ff9500]/15 text-[#ff9500]'
-                }`}>
-                  <span className="material-symbols-rounded text-base">{isCredit ? 'account_balance_wallet' : 'person'}</span>
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[11px] uppercase font-semibold text-[#6e6e73] tracking-wider whitespace-nowrap">
-                    {isCredit ? 'Mèo có dư' : 'Mèo đang nợ'}
-                  </p>
-                  <p className="text-sm font-semibold tracking-tight text-[#1d1d1f] tabular-nums whitespace-nowrap">
-                    {formatCurrency(Math.abs(meoDebt))}
-                  </p>
-                </div>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button 
-                  onClick={handleMeoDeposit}
-                  className="px-2.5 py-2 rounded-full text-xs font-medium bg-white hover:bg-black/5 active:scale-95 text-[#1d1d1f] transition-all flex items-center gap-1 border border-black/[0.06] shadow-sm whitespace-nowrap"
-                >
-                  <span className="material-symbols-rounded text-sm text-[#0071e3]">add</span>
-                  300k
-                </button>
-                <button 
-                  onClick={() => setShowBill(true)}
-                  className="px-3 py-2 rounded-full text-xs font-medium bg-[#1d1d1f] hover:bg-black active:scale-95 text-white transition-all shadow-sm whitespace-nowrap"
-                >
-                  Chốt sổ
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Apple Monthly Activity Widget */}
-        <MonthlyStats transactions={transactions} />
-
-        {/* Apple Pay-style Quick Add Card with Smart Amount Suggestions */}
-        <div className="bg-white rounded-[28px] p-5 shadow-[0_4px_24px_rgba(0,0,0,0.04)] border border-black/[0.05]">
-          <div className="flex justify-between items-center mb-4">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#86868b]">Ghi chép giao dịch</p>
-            <span className="text-[11px] font-medium text-[#86868b]">{qaDate.toLocaleDateString('vi-VN')}</span>
-          </div>
-
-          {/* Segmented Control: Chi tiêu | Thu nhập */}
-          <div className="flex bg-[#f5f5f7] p-1 rounded-full mb-4 relative">
+      <div className="space-y-5 pb-28 pt-1">
+        {/* 1. Minimal Top App Bar (52px) */}
+        <header className="h-[52px] flex items-center justify-between gap-3 px-1">
+          <h1 className="text-[22px] font-semibold tracking-tight text-[#1d1d1f] whitespace-nowrap">
+            Ví tiền
+          </h1>
+          <div className="flex items-center gap-2 shrink-0">
             <button
-              onClick={() => setQaType(TransactionType.EXPENSE)}
-              className={`flex-1 py-2 rounded-full text-xs font-semibold transition-all relative z-10 flex items-center justify-center gap-1.5 ${
-                qaType === TransactionType.EXPENSE ? 'text-[#1d1d1f] bg-white shadow-sm' : 'text-[#86868b]'
-              }`}
+              type="button"
+              onClick={() => setShowQRScanner(true)}
+              className="min-h-[40px] px-3.5 rounded-full bg-white hover:bg-[#fcfcfd] border border-black/[0.06] shadow-[0_2px_8px_rgba(0,0,0,0.03)] flex items-center gap-1.5 text-xs font-semibold text-[#1d1d1f] active:scale-95 transition-all whitespace-nowrap"
+              title="Quét mã QR để chuyển tiền"
             >
-              <span className="material-symbols-rounded text-sm">arrow_upward</span>
-              Chi tiêu
+              <span className="material-symbols-rounded text-base text-[#0071e3]">qr_code_scanner</span>
+              <span>Quét QR</span>
             </button>
             <button
-              onClick={() => setQaType(TransactionType.INCOME)}
-              className={`flex-1 py-2 rounded-full text-xs font-semibold transition-all relative z-10 flex items-center justify-center gap-1.5 ${
-                qaType === TransactionType.INCOME ? 'text-[#34c759] bg-white shadow-sm' : 'text-[#86868b]'
-              }`}
+              type="button"
+              onClick={() => setShowUtilitiesMenu(true)}
+              className="w-[40px] h-[40px] rounded-full bg-white hover:bg-[#fcfcfd] border border-black/[0.06] shadow-[0_2px_8px_rgba(0,0,0,0.03)] flex items-center justify-center text-[#1d1d1f] active:scale-95 transition-all shrink-0"
+              title="Tiện ích & Bảo mật"
+              aria-label="Mở menu tiện ích"
             >
-              <span className="material-symbols-rounded text-sm">arrow_downward</span>
-              Thu nhập
+              <span className="material-symbols-rounded text-xl">more_horiz</span>
             </button>
           </div>
+        </header>
 
-          {/* Hero Amount Input */}
-          <div className="mb-2 text-center">
-            <div className="inline-flex items-baseline justify-center">
-              <input 
-                type="text"
-                inputMode="numeric"
-                value={qaAmount}
-                onChange={(e) => setQaAmount(formatNumberInput(e.target.value))}
-                placeholder="0"
-                className={`text-4xl sm:text-5xl font-semibold tracking-tight text-center outline-none bg-transparent placeholder-black/15 max-w-[280px] ${
-                  qaType === TransactionType.INCOME ? 'text-[#34c759]' : 'text-[#1d1d1f]'
-                }`}
-              />
-              <span className="text-sm font-semibold text-[#86868b] ml-1">₫</span>
-            </div>
-            {qaAmount && (
-              <p className="text-xs font-medium text-[#86868b] mt-0.5">
-                {formatCurrency(parseSmartAmount(qaAmount))}
+        {/* 2. Pure Asset Hero (No Nested Cards) */}
+        <section className="rounded-[28px] bg-white border border-black/[0.05] p-6 shadow-[0_2px_20px_rgba(0,0,0,0.03)]">
+          <p className="text-xs font-medium text-[#6e6e73] mb-1">Tổng tài sản</p>
+          <p className="text-[34px] leading-tight sm:text-[38px] font-semibold tracking-tight text-[#1d1d1f] tabular-nums">
+            {formatCurrency(totalBalance)}
+          </p>
+
+          {/* Hairline-separated Mèo Balance Strip */}
+          <div className="mt-5 pt-4 border-t border-black/[0.06] flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium text-[#6e6e73]">
+                {isCredit ? 'Mèo có dư' : 'Mèo đang nợ'}
               </p>
-            )}
-          </div>
-
-          {/* Smart Amount Suggestions Chips */}
-          <div className="mb-5">
-            <p className="text-[11px] text-center font-semibold text-[#6e6e73] uppercase tracking-wider mb-1.5">
-              Gợi ý số tiền nhanh
-            </p>
-            <div className="flex items-center justify-center gap-1.5 overflow-x-auto no-scrollbar py-1 px-1 flex-wrap">
-              {getAmountSuggestions(qaAmount).map((sugg) => (
-                <button
-                  key={sugg}
-                  type="button"
-                  onClick={() => setQaAmount(formatNumberInput(sugg.toString()))}
-                  className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all active:scale-95 border ${
-                    parseSmartAmount(qaAmount) === sugg
-                      ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-sm'
-                      : 'bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#1d1d1f] border-black/[0.04]'
-                  }`}
-                >
-                  {formatCurrency(sugg)}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Input Details */}
-          <div className="space-y-3 mb-5">
-            {/* Description Row + Horizontal Smart Suggestions Strip */}
-            <div className="space-y-2">
-              <div className="bg-[#f5f5f7] rounded-2xl px-4 py-2.5 flex items-center gap-2.5 border border-black/[0.03] focus-within:border-[#0071e3]/40 focus-within:bg-white transition-colors">
-                <span className="material-symbols-rounded text-[#6e6e73] text-base shrink-0">edit_note</span>
-                <input 
-                  type="text" 
-                  value={qaDesc}
-                  onChange={(e) => setQaDesc(e.target.value)}
-                  placeholder={qaType === TransactionType.INCOME ? "Nguồn thu nhập (Lương, thưởng...)" : "Nội dung chi tiêu (Cà phê, đi chợ...)"}
-                  className="w-full text-sm font-medium text-[#1d1d1f] placeholder-[#6e6e73]/70 outline-none bg-transparent py-0.5"
-                />
-                {qaDesc && (
-                  <button
-                    type="button"
-                    onClick={() => setQaDesc('')}
-                    aria-label="Xoá nội dung"
-                    className="w-7 h-7 rounded-full bg-black/[0.06] hover:bg-black/10 active:scale-90 flex items-center justify-center text-[#6e6e73] shrink-0 transition-all"
-                  >
-                    <span className="material-symbols-rounded text-sm">close</span>
-                  </button>
-                )}
-              </div>
-
-              {visibleDescriptionSuggestions.length > 0 && (
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-0.5">
-                  {visibleDescriptionSuggestions.map((label) => {
-                    const isSelected = qaDesc.trim().toLowerCase() === label.toLowerCase();
-                    return (
-                      <button
-                        key={label}
-                        type="button"
-                        onClick={() => setQaDesc(label)}
-                        className={`whitespace-nowrap shrink-0 min-h-[36px] px-3.5 py-1.5 rounded-full text-xs font-medium transition-all active:scale-95 border ${
-                          isSelected
-                            ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-xs'
-                            : 'bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#1d1d1f] border-black/[0.05]'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+              <p className={`text-[15px] font-semibold tracking-tight tabular-nums ${
+                isCredit ? 'text-[#1d7a34]' : 'text-[#c96f00]'
+              }`}>
+                {formatCurrency(Math.abs(meoDebt))}
+              </p>
             </div>
 
-            {/* Date Picker Row */}
-            <div className="bg-[#f5f5f7] rounded-2xl px-4 py-3 flex items-center gap-2.5 border border-black/[0.03]">
-              <span className="material-symbols-rounded text-[#6e6e73] text-base">calendar_today</span>
-              <DatePicker 
-                selected={qaDate} 
-                onChange={(date: Date | null) => date && setQaDate(date)} 
-                dateFormat="dd/MM/yyyy"
-                locale={vi}
-                formatWeekDay={formatShortWeekday}
-                className="w-full text-sm font-medium text-[#1d1d1f] outline-none bg-transparent cursor-pointer"
-                wrapperClassName="flex-1"
-              />
-            </div>
-
-            {/* Wallet Selection Capsules */}
-            <div>
-              <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider mb-2 px-1">Ví thanh toán</p>
-              <div className="grid grid-cols-3 gap-2">
-                {[AccountType.MB, AccountType.TCB, AccountType.CASH].map(type => {
-                  const acc = accounts.find(a => a.id === type);
-                  if (!acc) return null;
-                  const isSelected = qaAccount === acc.id;
-                  return (
-                    <button
-                      key={acc.id}
-                      onClick={() => setQaAccount(acc.id as AccountType)}
-                      className={`min-h-[40px] py-2 px-2.5 rounded-xl text-xs font-medium transition-all active:scale-[0.98] border text-center truncate ${
-                        isSelected 
-                          ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-sm' 
-                          : 'bg-[#f5f5f7] text-[#1d1d1f] border-transparent hover:border-black/10'
-                      }`}
-                    >
-                      {acc.name}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Split Options - Only for Expense */}
-            {qaType === TransactionType.EXPENSE && (
-              <div className="pt-1">
-                <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider mb-2 px-1">Phân bổ chi phí</p>
-                <div className="grid grid-cols-2 gap-2">
-                  {SPLIT_OPTIONS.map(opt => {
-                    const isSelected = qaSplit === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        onClick={() => setQaSplit(opt.id as SplitType)}
-                        className={`min-h-[42px] p-2.5 rounded-xl text-xs font-medium border text-left flex items-center gap-2 transition-all active:scale-[0.98] ${
-                          isSelected
-                            ? 'bg-[#0071e3]/10 border-[#0071e3] text-[#0071e3] font-semibold'
-                            : 'bg-[#f5f5f7] border-transparent text-[#1d1d1f] hover:border-black/10'
-                        }`}
-                      >
-                        <span className="material-symbols-rounded text-sm shrink-0">{opt.icon}</span>
-                        <span className="truncate">{opt.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Action Button */}
-          <button
-            onClick={handleQuickAdd}
-            disabled={!qaAmount || !qaDesc}
-            className={`w-full py-3.5 rounded-full font-medium text-sm text-white shadow-sm active:scale-[0.98] transition-all flex items-center justify-center gap-2 ${
-              !qaAmount || !qaDesc
-                ? 'bg-black/20 text-white/50 cursor-not-allowed'
-                : 'bg-[#1d1d1f] hover:bg-black text-white'
-            }`}
-          >
-            <span className="material-symbols-rounded text-base">check</span>
-            {qaType === TransactionType.INCOME ? 'Lưu thu nhập' : (qaSplit === SplitType.MEO_PAID ? 'Xác nhận Mèo trả' : 'Lưu chi tiêu')}
-          </button>
-        </div>
-
-        {/* My Wallets & Cards Section - Clean 2x2 Grid without duplicate QR CTA */}
-        <div>
-          <div className="flex justify-between items-center mb-3.5 px-1">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73]">Tài chính cá nhân</p>
-              <h3 className="text-base font-semibold text-[#1d1d1f]">Ví & Thẻ của tôi</h3>
-            </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => setShowPinSettings(true)}
-                className="w-[38px] h-[38px] rounded-full bg-white border border-black/[0.08] hover:bg-[#f5f5f7] active:scale-95 flex items-center justify-center text-[#1d1d1f] transition-all shadow-sm"
-                title="Bảo mật Mã PIN"
-                aria-label="Bảo mật Mã PIN"
+                onClick={handleMeoDeposit}
+                className="min-h-[38px] px-3 py-1.5 rounded-full text-xs font-semibold bg-[#f5f5f7] hover:bg-[#e8e8ed] active:scale-95 text-[#1d1d1f] transition-all whitespace-nowrap"
               >
-                <span className="material-symbols-rounded text-base">lock</span>
+                +300k
               </button>
-              <button 
-                onClick={() => setShowApplePayGuide(true)}
-                className="min-h-[38px] text-xs font-semibold text-[#1d1d1f] bg-black/[0.05] hover:bg-black/10 active:scale-95 px-3 py-1.5 rounded-full flex items-center gap-1 transition-all whitespace-nowrap"
-                title="Tự động hóa Apple Pay qua Phím tắt iOS"
+              <button
+                type="button"
+                onClick={() => setShowBill(true)}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#1d1d1f] hover:bg-black active:scale-95 text-white transition-all whitespace-nowrap"
               >
-                <span> Pay</span>
-              </button>
-              <button 
-                onClick={() => setShowTransfer(true)}
-                className="min-h-[38px] text-xs font-medium text-[#1d1d1f] bg-white border border-black/[0.08] active:bg-[#f5f5f7] px-3 py-1.5 rounded-full flex items-center gap-1 transition-all active:scale-95 shadow-sm whitespace-nowrap"
-              >
-                <span className="material-symbols-rounded text-base">swap_horiz</span>
-                Chuyển ví
+                Chốt sổ
               </button>
             </div>
           </div>
+        </section>
 
-          {/* 4 Clean Apple Wallet Cards */}
-          <div className="grid grid-cols-2 gap-3">
-            {visibleAccounts.map(acc => (
-              <AccountCard key={acc.id} account={acc} onUpdateBalance={handleUpdateBalance} />
+        {/* 3. Primary Thumb-Zone CTA -> Opens Focused Quick Add Bottom Sheet */}
+        <button
+          type="button"
+          onClick={() => setShowQuickAddSheet(true)}
+          className="w-full min-h-[50px] py-3 rounded-full bg-[#1d1d1f] hover:bg-black text-white font-semibold text-sm shadow-[0_6px_20px_rgba(0,0,0,0.12)] active:scale-[0.98] transition-all flex items-center justify-center gap-2"
+        >
+          <span className="material-symbols-rounded text-lg">add</span>
+          <span>Ghi giao dịch</span>
+        </button>
+
+        {/* 4. Minimalist Apple Wallet Grouped List */}
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-base font-semibold tracking-tight text-[#1d1d1f]">Ví của tôi</h2>
+            <button
+              type="button"
+              onClick={() => setShowTransfer(true)}
+              className="min-h-[36px] px-2 py-1 text-xs font-semibold text-[#0071e3] hover:opacity-80 active:scale-95 transition-all flex items-center gap-1 whitespace-nowrap"
+            >
+              <span className="material-symbols-rounded text-base">swap_horiz</span>
+              <span>Chuyển ví</span>
+            </button>
+          </div>
+
+          <div className="bg-white rounded-3xl border border-black/[0.05] shadow-[0_2px_20px_rgba(0,0,0,0.03)] divide-y divide-black/[0.05] overflow-hidden">
+            {visibleAccounts.map((acc) => (
+              <AccountCard
+                key={acc.id}
+                account={acc}
+                onSelect={() => setInspectingWalletId(acc.id)}
+              />
             ))}
           </div>
-        </div>
+        </section>
+
+        {/* 5. Calm Monthly Cashflow Overview */}
+        <MonthlyStats transactions={transactions} />
       </div>
     );
   };
@@ -1463,30 +1260,23 @@ export default function App() {
 
     const hasActiveExtraFilters = Boolean(query) || historyWalletFilter !== 'ALL' || historyDatePreset !== 'ALL';
 
+    const activeFilterCount =
+      (historyWalletFilter !== 'ALL' ? 1 : 0) + (historyDatePreset !== 'ALL' ? 1 : 0);
+
     return (
-      <div className="pb-28 pt-2 space-y-4">
-        {/* Header & Segment Filter */}
-        <div className="flex items-center justify-between px-1">
-          <div className="flex items-center gap-2.5">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73]">Lịch sử giao dịch</p>
-              <h2 className="text-2xl font-semibold tracking-tight text-[#1d1d1f]">Dòng tiền</h2>
-            </div>
-            <button
-              onClick={() => setShowBackupModal(true)}
-              className="w-9 h-9 rounded-full bg-white border border-black/[0.08] flex items-center justify-center text-[#34c759] hover:bg-[#f5f5f7] active:scale-95 shadow-xs transition-all"
-              title="Sao lưu & Phục hồi dữ liệu (JSON)"
-            >
-              <span className="material-symbols-rounded text-base">cloud_sync</span>
-            </button>
-          </div>
-          
-          <div className="flex bg-[#e5e5ea] p-1 rounded-full">
+      <div className="pb-28 pt-1 space-y-4">
+        {/* Minimal Header & Segment Filter */}
+        <header className="h-[52px] flex items-center justify-between gap-2 px-1">
+          <h1 className="text-[22px] font-semibold tracking-tight text-[#1d1d1f] whitespace-nowrap">
+            Dòng tiền
+          </h1>
+
+          <div className="flex bg-[#e5e5ea] p-1 rounded-full shrink-0">
             {(['MEO', 'ME', 'BILL'] as const).map((filter) => (
               <button 
                 key={filter}
                 onClick={() => setHistoryFilter(filter)}
-                className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all ${
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
                   historyFilter === filter 
                     ? 'bg-white text-[#1d1d1f] shadow-sm' 
                     : 'text-[#6e6e73] hover:text-[#1d1d1f]'
@@ -1496,119 +1286,138 @@ export default function App() {
               </button>
             ))}
           </div>
-        </div>
+        </header>
 
-        {/* Search & Multi-Filters Card */}
-        <div className="bg-white rounded-3xl p-3.5 border border-black/[0.05] shadow-[0_2px_16px_rgba(0,0,0,0.02)] space-y-2.5">
-          {/* Search Input */}
-          <div className="bg-[#f5f5f7] rounded-2xl px-3.5 py-2.5 flex items-center gap-2 border border-black/[0.04]">
-            <span className="material-symbols-rounded text-[#6e6e73] text-lg">search</span>
-            <input
-              type="text"
-              value={historySearch}
-              onChange={(e) => setHistorySearch(e.target.value)}
-              placeholder="Tìm nội dung hoặc tên ví..."
-              className="w-full bg-transparent text-xs font-medium text-[#1d1d1f] placeholder-[#6e6e73]/70 outline-none"
-            />
-            {historySearch && (
-              <button
-                type="button"
-                onClick={() => setHistorySearch('')}
-                className="w-6 h-6 rounded-full bg-black/10 flex items-center justify-center text-[#1d1d1f] hover:bg-black/15"
-                title="Xoá tìm kiếm"
-              >
-                <span className="material-symbols-rounded text-sm">close</span>
-              </button>
-            )}
-          </div>
+        {/* Clean Search Bar + Collapsible Filter Drawer */}
+        <div className="bg-white rounded-3xl p-3 border border-black/[0.05] shadow-[0_2px_16px_rgba(0,0,0,0.02)] space-y-2.5">
+          <div className="flex items-center gap-2">
+            <div className="flex-1 min-w-0 bg-[#f5f5f7] rounded-2xl px-3.5 py-2.5 flex items-center gap-2">
+              <span className="material-symbols-rounded text-[#6e6e73] text-lg shrink-0">search</span>
+              <input
+                type="text"
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+                placeholder="Tìm nội dung hoặc tên ví..."
+                className="w-full bg-transparent text-xs font-medium text-[#1d1d1f] placeholder-[#6e6e73]/70 outline-none"
+              />
+              {historySearch && (
+                <button
+                  type="button"
+                  onClick={() => setHistorySearch('')}
+                  className="w-6 h-6 rounded-full bg-black/10 flex items-center justify-center text-[#1d1d1f] hover:bg-black/15 shrink-0"
+                  title="Xoá tìm kiếm"
+                >
+                  <span className="material-symbols-rounded text-sm">close</span>
+                </button>
+              )}
+            </div>
 
-          {/* Wallet Filter Chips */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             <button
               type="button"
-              onClick={() => setHistoryWalletFilter('ALL')}
-              className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
-                historyWalletFilter === 'ALL'
-                  ? 'bg-[#1d1d1f] text-white shadow-xs'
-                  : 'bg-[#f5f5f7] text-[#6e6e73] hover:text-[#1d1d1f]'
+              onClick={() => setShowHistoryFilters((v) => !v)}
+              className={`min-h-[40px] px-3 rounded-2xl text-xs font-semibold flex items-center gap-1.5 transition-all shrink-0 border ${
+                showHistoryFilters || activeFilterCount > 0
+                  ? 'bg-[#0071e3]/10 text-[#0071e3] border-[#0071e3]/25'
+                  : 'bg-[#f5f5f7] text-[#1d1d1f] border-transparent hover:bg-[#e8e8ed]'
               }`}
+              aria-expanded={showHistoryFilters}
             >
-              Tất cả ví
+              <span className="material-symbols-rounded text-base">tune</span>
+              <span>Lọc{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
             </button>
-            {accounts.map(acc => (
-              <button
-                key={acc.id}
-                type="button"
-                onClick={() => setHistoryWalletFilter(acc.id)}
-                className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
-                  historyWalletFilter === acc.id
-                    ? 'bg-[#0071e3] text-white shadow-xs'
-                    : 'bg-[#f5f5f7] text-[#6e6e73] hover:text-[#1d1d1f]'
-                }`}
-              >
-                {acc.name}
-              </button>
-            ))}
           </div>
 
-          {/* Date Preset Chips */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {([
-              { id: 'ALL', label: 'Mọi lúc' },
-              { id: 'TODAY', label: 'Hôm nay' },
-              { id: '7D', label: '7 ngày' },
-              { id: 'MONTH', label: 'Tháng này' },
-              { id: 'CUSTOM', label: 'Tuỳ chọn' }
-            ] as const).map(preset => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => setHistoryDatePreset(preset.id)}
-                className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
-                  historyDatePreset === preset.id
-                    ? 'bg-[#1d1d1f] text-white shadow-xs'
-                    : 'bg-[#f5f5f7] text-[#6e6e73] hover:text-[#1d1d1f]'
-                }`}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
+          {showHistoryFilters && (
+            <div className="space-y-2 pt-1.5 border-t border-black/[0.05]">
+              {/* Wallet Filter Chips */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => setHistoryWalletFilter('ALL')}
+                  className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
+                    historyWalletFilter === 'ALL'
+                      ? 'bg-[#1d1d1f] text-white shadow-xs'
+                      : 'bg-[#f5f5f7] text-[#6e6e73] hover:text-[#1d1d1f]'
+                  }`}
+                >
+                  Tất cả ví
+                </button>
+                {accounts.map(acc => (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    onClick={() => setHistoryWalletFilter(acc.id)}
+                    className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
+                      historyWalletFilter === acc.id
+                        ? 'bg-[#0071e3] text-white shadow-xs'
+                        : 'bg-[#f5f5f7] text-[#6e6e73] hover:text-[#1d1d1f]'
+                    }`}
+                  >
+                    {acc.name}
+                  </button>
+                ))}
+              </div>
 
-          {/* Custom Date Range Pickers */}
-          {historyDatePreset === 'CUSTOM' && (
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <div className="bg-[#f5f5f7] rounded-xl px-3 py-2 border border-black/[0.04]">
-                <p className="text-[11px] font-semibold text-[#6e6e73] mb-0.5">Từ ngày</p>
-                <DatePicker
-                  selected={historyStartDate}
-                  onChange={(d: Date | null) => setHistoryStartDate(d)}
-                  dateFormat="dd/MM/yyyy"
-                  locale={vi}
-                  formatWeekDay={formatShortWeekday}
-                  placeholderText="Chọn ngày"
-                  isClearable
-                  className="w-full text-xs font-semibold text-[#1d1d1f] bg-transparent outline-none cursor-pointer"
-                />
+              {/* Date Preset Chips */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {([
+                  { id: 'ALL', label: 'Mọi lúc' },
+                  { id: 'TODAY', label: 'Hôm nay' },
+                  { id: '7D', label: '7 ngày' },
+                  { id: 'MONTH', label: 'Tháng này' },
+                  { id: 'CUSTOM', label: 'Tuỳ chọn' }
+                ] as const).map(preset => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setHistoryDatePreset(preset.id)}
+                    className={`shrink-0 px-3 py-1.5 rounded-full text-[11px] font-semibold transition-all ${
+                      historyDatePreset === preset.id
+                        ? 'bg-[#1d1d1f] text-white shadow-xs'
+                        : 'bg-[#f5f5f7] text-[#6e6e73] hover:text-[#1d1d1f]'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
               </div>
-              <div className="bg-[#f5f5f7] rounded-xl px-3 py-2 border border-black/[0.04]">
-                <p className="text-[11px] font-semibold text-[#6e6e73] mb-0.5">Đến ngày</p>
-                <DatePicker
-                  selected={historyEndDate}
-                  onChange={(d: Date | null) => setHistoryEndDate(d)}
-                  dateFormat="dd/MM/yyyy"
-                  locale={vi}
-                  formatWeekDay={formatShortWeekday}
-                  placeholderText="Chọn ngày"
-                  isClearable
-                  className="w-full text-xs font-semibold text-[#1d1d1f] bg-transparent outline-none cursor-pointer"
-                />
-              </div>
+
+              {/* Custom Date Range Pickers */}
+              {historyDatePreset === 'CUSTOM' && (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div className="bg-[#f5f5f7] rounded-xl px-3 py-2 border border-black/[0.04]">
+                    <p className="text-[11px] font-medium text-[#6e6e73] mb-0.5">Từ ngày</p>
+                    <DatePicker
+                      selected={historyStartDate}
+                      onChange={(d: Date | null) => setHistoryStartDate(d)}
+                      dateFormat="dd/MM/yyyy"
+                      locale={vi}
+                      formatWeekDay={formatShortWeekday}
+                      placeholderText="Chọn ngày"
+                      isClearable
+                      className="w-full text-xs font-semibold text-[#1d1d1f] bg-transparent outline-none cursor-pointer"
+                    />
+                  </div>
+                  <div className="bg-[#f5f5f7] rounded-xl px-3 py-2 border border-black/[0.04]">
+                    <p className="text-[11px] font-medium text-[#6e6e73] mb-0.5">Đến ngày</p>
+                    <DatePicker
+                      selected={historyEndDate}
+                      onChange={(d: Date | null) => setHistoryEndDate(d)}
+                      dateFormat="dd/MM/yyyy"
+                      locale={vi}
+                      formatWeekDay={formatShortWeekday}
+                      placeholderText="Chọn ngày"
+                      isClearable
+                      className="w-full text-xs font-semibold text-[#1d1d1f] bg-transparent outline-none cursor-pointer"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
           {hasActiveExtraFilters && (
-            <div className="flex items-center justify-between pt-1 border-t border-black/[0.04] text-[11px] text-[#6e6e73]">
+            <div className="flex items-center justify-between pt-1.5 border-t border-black/[0.04] text-[11px] text-[#6e6e73]">
               <span>Tìm thấy <strong className="text-[#1d1d1f] tabular-nums">{filteredTransactions.length}</strong> giao dịch</span>
               <button
                 type="button"
@@ -1627,20 +1436,14 @@ export default function App() {
           )}
         </div>
 
-        {/* Minimalist Summary Cards */}
-        <div className="grid grid-cols-2 gap-3">
-          <div className="bg-white p-4 rounded-2xl border border-black/[0.05] shadow-[0_2px_12px_rgba(0,0,0,0.02)]">
-            <div className="flex items-center gap-1.5 mb-1">
-              <span className="material-symbols-rounded text-sm text-[#34c759]">south_west</span>
-              <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wide">Tổng thu</p>
-            </div>
-            <p className="text-lg font-semibold text-[#1d1d1f] tabular-nums">{formatShortCurrency(totalIn)}</p>
+        {/* Minimalist Unboxed Hairline Summary */}
+        <div className="bg-white rounded-2xl border border-black/[0.05] shadow-[0_2px_12px_rgba(0,0,0,0.02)] grid grid-cols-2 divide-x divide-black/[0.05] p-4">
+          <div className="pr-3">
+            <p className="text-xs font-medium text-[#6e6e73] mb-0.5">Tổng thu</p>
+            <p className="text-lg font-semibold text-[#1d7a34] tabular-nums">{formatShortCurrency(totalIn)}</p>
           </div>
-          <div className="bg-white p-4 rounded-2xl border border-black/[0.05] shadow-[0_2px_12px_rgba(0,0,0,0.02)]">
-            <div className="flex items-center gap-1.5 mb-1">
-              <span className="material-symbols-rounded text-sm text-[#ff3b30]">north_east</span>
-              <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wide">Tổng chi</p>
-            </div>
+          <div className="pl-4">
+            <p className="text-xs font-medium text-[#6e6e73] mb-0.5">Tổng chi</p>
             <p className="text-lg font-semibold text-[#1d1d1f] tabular-nums">{formatShortCurrency(totalOut)}</p>
           </div>
         </div>
@@ -1770,17 +1573,38 @@ export default function App() {
 
     const ORDER_STATUSES = ['Chưa Gửi Hàng', 'Đang Giao', 'Hoàn Tất', 'Đã Huỷ'] as const;
 
-    const getOrderStatusBadgeStyle = (status: string) => {
+    const getOrderStatusTextStyle = (status: string) => {
       switch (status) {
         case 'Hoàn Tất':
-          return 'bg-[#34c759]/12 text-[#248a3d] border-[#34c759]/25';
+          return 'text-[#1d7a34]';
         case 'Đang Giao':
-          return 'bg-[#0071e3]/10 text-[#0071e3] border-[#0071e3]/25';
+          return 'text-[#0071e3]';
         case 'Đã Huỷ':
-          return 'bg-[#ff3b30]/10 text-[#ff3b30] border-[#ff3b30]/25';
+          return 'text-[#ff3b30]';
         default:
-          return 'bg-[#ff9500]/12 text-[#b25e00] border-[#ff9500]/25';
+          return 'text-[#b25e00]';
       }
+    };
+
+    const getOrderProductQtyMap = (order: any): Map<string, number> => {
+      const map = new Map<string, number>();
+      try {
+        const parsed = JSON.parse(order.productId);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          parsed.forEach((item: any) => {
+            if (!item?.productId) return;
+            const q = Math.max(0, Number(item.qty) || 0);
+            if (q > 0) map.set(item.productId, (map.get(item.productId) || 0) + q);
+          });
+          return map;
+        }
+      } catch {
+        // Plain product ID fallback
+      }
+      if (order.productId && Number(order.qty) > 0) {
+        map.set(order.productId, Number(order.qty));
+      }
+      return map;
     };
 
     const getOrderItemsSummary = (order: any) => {
@@ -1836,6 +1660,7 @@ export default function App() {
           setAccounts(prev => prev.map(a => a.id === targetAcc.id ? { ...a, balance: nextBalance! } : a));
         }
         setFinForm({ type: 'INCOME', amount: '', desc: '', category: 'Khác', date: new Date(), accountId: finForm.accountId });
+        setShowShopFinanceForm(false);
         showToast(
           targetAcc
             ? `Đã lưu & ${finForm.type === 'INCOME' ? 'cộng vào' : 'trừ từ'} ${targetAcc.name}`
@@ -1883,27 +1708,91 @@ export default function App() {
     };
 
     const handleUpdateOrderStatus = async (orderId: string, newStatus: string) => {
+      const targetOrder = orders.find(o => o.id === orderId);
+      if (!targetOrder) return;
+      const oldStatus = targetOrder.status || 'Chưa Gửi Hàng';
+      if (oldStatus === newStatus) return;
+
+      const qtyMap = getOrderProductQtyMap(targetOrder);
+      const isCancelling = oldStatus !== 'Đã Huỷ' && newStatus === 'Đã Huỷ';
+      const isReopening = oldStatus === 'Đã Huỷ' && newStatus !== 'Đã Huỷ';
+
+      if (isReopening && qtyMap.size > 0) {
+        for (const [prodId, qty] of qtyMap.entries()) {
+          const prod = products.find(p => p.id === prodId);
+          if (prod && Number(prod.stock || 0) < qty) {
+            showToast(`Không đủ tồn kho "${prod.name}" (còn ${prod.stock}, cần ${qty}) để khôi phục đơn.`, 'error');
+            return;
+          }
+        }
+      }
+
       try {
         await supabaseService.updateShopOrder(orderId, { status: newStatus });
+
+        if ((isCancelling || isReopening) && qtyMap.size > 0) {
+          const direction = isCancelling ? 1 : -1;
+          const stockOps: Promise<any>[] = [];
+          const nextProducts = products.map(p => {
+            const qty = qtyMap.get(p.id);
+            if (!qty) return p;
+            const nextStock = Math.max(0, Number(p.stock || 0) + direction * qty);
+            stockOps.push(supabaseService.updateShopProductStock(p.id, nextStock));
+            return { ...p, stock: nextStock };
+          });
+          if (stockOps.length > 0) {
+            await Promise.all(stockOps);
+            setProducts(nextProducts);
+          }
+        }
+
         setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: newStatus } : o));
-        showToast(`Đã cập nhật trạng thái: ${newStatus}`, 'success');
+        showToast(
+          isCancelling
+            ? 'Đã huỷ đơn và hoàn lại tồn kho'
+            : isReopening
+            ? `Đã khôi phục đơn (${newStatus}) và trừ tồn kho`
+            : `Đã cập nhật trạng thái: ${newStatus}`,
+          'success'
+        );
       } catch (e) {
         showToast('Không thể cập nhật trạng thái đơn hàng', 'error');
       }
     };
 
     const handleDeleteOrder = (order: any) => {
+      const wasActive = (order.status || 'Chưa Gửi Hàng') !== 'Đã Huỷ';
+      const qtyMap = wasActive ? getOrderProductQtyMap(order) : new Map<string, number>();
+
       setConfirmDialog({
         title: 'Xoá đơn hàng?',
-        message: `Xoá đơn hàng của "${order.name}" (${formatCurrency(order.totalAmount || 0)})?`,
+        message: wasActive && qtyMap.size > 0
+          ? `Xoá đơn hàng của "${order.name}" (${formatCurrency(order.totalAmount || 0)}) và hoàn trả số lượng sản phẩm vào kho?`
+          : `Xoá đơn hàng của "${order.name}" (${formatCurrency(order.totalAmount || 0)})?`,
         confirmLabel: 'Xoá đơn',
         destructive: true,
         onConfirm: async () => {
           try {
             await supabaseService.deleteShopOrder(order.id);
+
+            if (wasActive && qtyMap.size > 0) {
+              const stockOps: Promise<any>[] = [];
+              const nextProducts = products.map(p => {
+                const qty = qtyMap.get(p.id);
+                if (!qty) return p;
+                const nextStock = Math.max(0, Number(p.stock || 0) + qty);
+                stockOps.push(supabaseService.updateShopProductStock(p.id, nextStock));
+                return { ...p, stock: nextStock };
+              });
+              if (stockOps.length > 0) {
+                await Promise.all(stockOps);
+                setProducts(nextProducts);
+              }
+            }
+
             setOrders(prev => prev.filter(o => o.id !== order.id));
             setConfirmDialog(null);
-            showToast('Đã xoá đơn hàng', 'success');
+            showToast(wasActive && qtyMap.size > 0 ? 'Đã xoá đơn hàng và hoàn lại kho' : 'Đã xoá đơn hàng', 'success');
           } catch (e) {
             setConfirmDialog(null);
             showToast('Lỗi xoá đơn hàng', 'error');
@@ -1954,18 +1843,11 @@ export default function App() {
     };
 
     return (
-      <div className="pb-28 pt-2 space-y-5">
-        {/* Shop Header */}
-        <div className="flex items-center justify-between px-1">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73]">Kinh doanh</p>
-            <h2 className="text-2xl font-semibold tracking-tight text-[#1d1d1f]">Elank Studio</h2>
-          </div>
-          <div className="bg-white border border-black/[0.06] py-1.5 px-3 rounded-full text-xs font-medium text-[#1d1d1f] shadow-sm flex items-center gap-1.5">
-            <span className="material-symbols-rounded text-sm text-[#34c759]">storefront</span>
-            <span>Đang mở</span>
-          </div>
-        </div>
+      <div className="pb-28 pt-1 space-y-5">
+        {/* Clean Minimal Shop Header */}
+        <header className="h-[52px] flex items-center justify-between px-1">
+          <h1 className="text-[22px] font-semibold tracking-tight text-[#1d1d1f]">Elank Studio</h1>
+        </header>
 
         {/* Apple Segmented View Switcher */}
         <div className="bg-[#e5e5ea] p-1 rounded-full flex">
@@ -1988,107 +1870,119 @@ export default function App() {
         {shopView === 'finance' && (
           <div className="space-y-4">
             {/* Profit Card (Apple White Titanium) */}
-            <div className="bg-white rounded-3xl p-6 text-[#1d1d1f] shadow-[0_4px_24px_rgba(0,0,0,0.03)] border border-black/[0.06] relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-48 h-48 bg-gradient-to-bl from-black/[0.02] to-transparent rounded-full -mr-16 -mt-16 pointer-events-none"></div>
-              <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider mb-1">Lợi nhuận ròng</p>
+            <div className="bg-white rounded-3xl p-6 text-[#1d1d1f] shadow-[0_2px_20px_rgba(0,0,0,0.03)] border border-black/[0.05]">
+              <p className="text-xs font-medium text-[#6e6e73] mb-1">Lợi nhuận ròng</p>
               <h3 className="text-3xl font-semibold tracking-tight text-[#1d1d1f] mb-4 tabular-nums">{formatCurrency(shopProfit)}</h3>
               
-              <div className="grid grid-cols-2 gap-3 pt-3 border-t border-black/[0.06] text-xs">
+              <div className="grid grid-cols-2 gap-3 pt-3.5 border-t border-black/[0.06] text-xs">
                 <div>
                   <span className="text-[#6e6e73] block mb-0.5">Tổng thu</span>
-                  <span className="font-semibold text-[#34c759] tabular-nums">{formatCurrency(shopIncome)}</span>
+                  <span className="font-semibold text-[#1d7a34] tabular-nums">{formatCurrency(shopIncome)}</span>
                 </div>
-                <div>
+                <div className="border-l border-black/[0.05] pl-3">
                   <span className="text-[#6e6e73] block mb-0.5">Tổng chi</span>
                   <span className="font-semibold text-[#ff3b30] tabular-nums">{formatCurrency(shopExpense)}</span>
                 </div>
               </div>
             </div>
 
-            {/* Quick Add Finance Transaction */}
-            <div className="bg-white rounded-3xl p-5 border border-black/[0.05] shadow-[0_4px_24px_rgba(0,0,0,0.02)] space-y-3.5">
-              <div className="flex items-center justify-between">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73]">Ghi nhận thu / chi shop</p>
-                <span className="text-[11px] font-medium text-[#0071e3]">Tự động đồng bộ ví</span>
-              </div>
-              
-              <div className="flex bg-[#f5f5f7] p-1 rounded-full">
-                <button 
-                  onClick={() => setFinForm({...finForm, type: 'INCOME'})}
-                  className={`flex-1 py-2 rounded-full text-xs font-semibold transition-all ${
-                    finForm.type === 'INCOME' ? 'bg-white text-[#34c759] shadow-sm' : 'text-[#6e6e73]'
-                  }`}
-                >
-                  Thu vào
-                </button>
-                <button 
-                  onClick={() => setFinForm({...finForm, type: 'EXPENSE'})}
-                  className={`flex-1 py-2 rounded-full text-xs font-semibold transition-all ${
-                    finForm.type === 'EXPENSE' ? 'bg-white text-[#ff3b30] shadow-sm' : 'text-[#6e6e73]'
-                  }`}
-                >
-                  Chi ra
-                </button>
-              </div>
-
-              <input 
-                type="text"
-                inputMode="numeric"
-                placeholder="Số tiền (VNĐ)" 
-                value={finForm.amount} 
-                onChange={e => setFinForm({...finForm, amount: formatNumberInput(e.target.value)})}
-                className="w-full bg-[#f5f5f7] border border-black/[0.04] px-4 py-3 rounded-2xl text-sm font-semibold outline-none text-[#1d1d1f] tabular-nums"
-              />
-
-              <div className="grid grid-cols-2 gap-2">
-                <select 
-                  value={finForm.category} 
-                  onChange={e => setFinForm({...finForm, category: e.target.value})}
-                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-3 rounded-2xl text-xs font-medium outline-none text-[#1d1d1f]"
-                >
-                  {FINANCE_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                </select>
-                <select 
-                  value={finForm.accountId} 
-                  onChange={e => setFinForm({...finForm, accountId: e.target.value as AccountType})}
-                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-3 rounded-2xl text-xs font-medium outline-none text-[#1d1d1f]"
-                >
-                  {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-                </select>
-              </div>
-
-              <input 
-                type="text" 
-                placeholder="Ghi chú giao dịch..." 
-                value={finForm.desc} 
-                onChange={e => setFinForm({...finForm, desc: e.target.value})}
-                className="w-full bg-[#f5f5f7] border border-black/[0.04] px-4 py-3 rounded-2xl text-sm outline-none text-[#1d1d1f] placeholder-[#6e6e73]/70"
-              />
-
-              <button 
-                onClick={handleAddFinance}
-                className="w-full py-3.5 bg-[#1d1d1f] hover:bg-black text-white font-medium rounded-full text-xs active:scale-[0.98] transition-all shadow-sm"
-              >
-                Lưu & Cập nhật ví
-              </button>
-            </div>
-
-            {/* Finance History List */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between px-2">
-                <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider">
-                  Giao dịch gần đây ({activeFinances.length})
-                </p>
+            {/* Section Header with Collapsible + Ghi thu / chi */}
+            <div className="flex items-center justify-between px-1">
+              <p className="text-sm font-semibold text-[#1d1d1f]">
+                Giao dịch shop ({activeFinances.length})
+              </p>
+              <div className="flex items-center gap-3">
                 {shopFinanceLimit > 20 && activeFinances.length > 20 && (
                   <button
                     type="button"
                     onClick={() => setShopFinanceLimit(20)}
-                    className="text-[11px] font-semibold text-[#0071e3] hover:underline"
+                    className="text-xs font-semibold text-[#6e6e73] hover:text-[#1d1d1f]"
                   >
                     Thu gọn
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => setShowShopFinanceForm((v) => !v)}
+                  className="min-h-[36px] px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white border border-black/[0.08] text-[#1d1d1f] shadow-xs active:scale-95 transition-all"
+                >
+                  {showShopFinanceForm ? 'Đóng' : '+ Ghi thu / chi'}
+                </button>
               </div>
+            </div>
+
+            {/* Expandable Add Finance Form */}
+            {showShopFinanceForm && (
+              <div className="bg-white rounded-3xl p-5 border border-black/[0.05] shadow-[0_2px_20px_rgba(0,0,0,0.03)] space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-[#1d1d1f]">Ghi nhận thu / chi shop</p>
+                  <span className="text-[11px] font-medium text-[#6e6e73]">Đồng bộ vào ví</span>
+                </div>
+                
+                <div className="flex bg-[#f5f5f7] p-1 rounded-full">
+                  <button 
+                    onClick={() => setFinForm({...finForm, type: 'INCOME'})}
+                    className={`flex-1 py-2 rounded-full text-xs font-semibold transition-all ${
+                      finForm.type === 'INCOME' ? 'bg-white text-[#1d7a34] shadow-sm' : 'text-[#6e6e73]'
+                    }`}
+                  >
+                    Thu vào
+                  </button>
+                  <button 
+                    onClick={() => setFinForm({...finForm, type: 'EXPENSE'})}
+                    className={`flex-1 py-2 rounded-full text-xs font-semibold transition-all ${
+                      finForm.type === 'EXPENSE' ? 'bg-white text-[#ff3b30] shadow-sm' : 'text-[#6e6e73]'
+                    }`}
+                  >
+                    Chi ra
+                  </button>
+                </div>
+
+                <input 
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="Số tiền (VNĐ)" 
+                  value={finForm.amount} 
+                  onChange={e => setFinForm({...finForm, amount: formatNumberInput(e.target.value)})}
+                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-4 py-3 rounded-2xl text-sm font-semibold outline-none text-[#1d1d1f] tabular-nums"
+                />
+
+                <div className="grid grid-cols-2 gap-2">
+                  <select 
+                    value={finForm.category} 
+                    onChange={e => setFinForm({...finForm, category: e.target.value})}
+                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-3 rounded-2xl text-xs font-medium outline-none text-[#1d1d1f]"
+                  >
+                    {FINANCE_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                  <select 
+                    value={finForm.accountId} 
+                    onChange={e => setFinForm({...finForm, accountId: e.target.value as AccountType})}
+                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-3 rounded-2xl text-xs font-medium outline-none text-[#1d1d1f]"
+                  >
+                    {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                  </select>
+                </div>
+
+                <input 
+                  type="text" 
+                  placeholder="Ghi chú giao dịch..." 
+                  value={finForm.desc} 
+                  onChange={e => setFinForm({...finForm, desc: e.target.value})}
+                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-4 py-3 rounded-2xl text-sm outline-none text-[#1d1d1f] placeholder-[#6e6e73]/70"
+                />
+
+                <button 
+                  onClick={handleAddFinance}
+                  className="w-full py-3.5 bg-[#1d1d1f] hover:bg-black text-white font-semibold rounded-full text-xs active:scale-[0.98] transition-all shadow-sm"
+                >
+                  Lưu & Cập nhật ví
+                </button>
+              </div>
+            )}
+
+            {/* Finance History List */}
+            <div className="space-y-2.5">
               {activeFinances.length === 0 ? (
                 <p className="text-center text-xs text-[#6e6e73] py-6">Chưa có giao dịch shop nào</p>
               ) : (
@@ -2535,14 +2429,19 @@ export default function App() {
                       {(Number(order.deposit) > 0 || Number(order.shipping) > 0 || Number(order.voucher) > 0) && (
                         <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[#6e6e73] px-0.5 tabular-nums">
                           {Number(order.deposit) > 0 && <span>Cọc: {formatCurrency(Number(order.deposit))}</span>}
+                          {Number(order.deposit) > 0 && (
+                            <span className="font-semibold text-[#0071e3]">
+                              Còn thu: {formatCurrency(Math.max(0, Number(order.totalAmount || 0) - Number(order.deposit || 0)))}
+                            </span>
+                          )}
                           {Number(order.shipping) > 0 && <span>Ship: {formatCurrency(Number(order.shipping))}</span>}
                           {Number(order.voucher) > 0 && <span>Giảm: {formatCurrency(Number(order.voucher))}</span>}
                         </div>
                       )}
 
-                      {/* Interactive Status Switcher */}
+                      {/* Interactive Status Switcher (Unboxed Typographic Status) */}
                       <div className="flex items-center justify-between gap-2 pt-0.5">
-                        <span className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${getOrderStatusBadgeStyle(order.status)}`}>
+                        <span className={`text-xs font-semibold ${getOrderStatusTextStyle(order.status)}`}>
                           {order.status || 'Chưa Gửi Hàng'}
                         </span>
                         <select
@@ -2568,79 +2467,95 @@ export default function App() {
         {/* Sub-view: Inventory */}
         {shopView === 'inventory' && (
           <div className="space-y-4">
-            <div className="bg-white rounded-3xl p-5 border border-black/[0.05] shadow-[0_4px_24px_rgba(0,0,0,0.02)] space-y-3">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6e6e73]">Nhập hàng mới</p>
-              <input 
-                type="text" 
-                placeholder="Tên sản phẩm" 
-                value={invForm.name} 
-                onChange={e => setInvForm({...invForm, name: e.target.value})}
-                className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none"
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <input 
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Giá nhập gốc" 
-                  value={invForm.originalPrice} 
-                  onChange={e => setInvForm({...invForm, originalPrice: formatNumberInput(e.target.value)})}
-                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none tabular-nums"
-                />
-                <input 
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Giá bán niêm yết" 
-                  value={invForm.sellingPrice} 
-                  onChange={e => setInvForm({...invForm, sellingPrice: formatNumberInput(e.target.value)})}
-                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none tabular-nums"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <input 
-                  type="number" 
-                  placeholder="Số lượng" 
-                  value={invForm.stock} 
-                  onChange={e => setInvForm({...invForm, stock: e.target.value})}
-                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none tabular-nums"
-                />
-                <button 
-                  type="button"
-                  onClick={async () => {
-                    if (!invForm.name.trim() || !invForm.originalPrice || !invForm.sellingPrice) {
-                      showToast('Vui lòng nhập đầy đủ tên, giá nhập và giá bán', 'error');
-                      return;
-                    }
-                    setIsLoading(true);
-                    const newProd = {
-                      id: Date.now().toString(),
-                      shopId: activeShop,
-                      name: invForm.name.trim(),
-                      originalPrice: parseSmartAmount(invForm.originalPrice),
-                      sellingPrice: parseSmartAmount(invForm.sellingPrice),
-                      stock: Math.max(0, parseInt(invForm.stock, 10) || 0),
-                      importDate: new Date().toISOString()
-                    };
-                    try {
-                      await supabaseService.addShopProduct(newProd);
-                      setProducts([newProd, ...products]);
-                      setInvForm({ name: '', originalPrice: '', sellingPrice: '', stock: '1', date: new Date(), accountId: AccountType.MB });
-                      showToast('Đã thêm sản phẩm vào kho!', 'success');
-                    } catch (e) {
-                      showToast('Lỗi thêm sản phẩm', 'error');
-                    } finally {
-                      setIsLoading(false);
-                    }
-                  }}
-                  className="w-full py-2.5 bg-[#1d1d1f] hover:bg-black text-white font-medium rounded-xl text-xs active:scale-[0.98] transition-all"
-                >
-                  + Thêm kho
-                </button>
-              </div>
+            <div className="flex items-center justify-between px-1">
+              <p className="text-sm font-semibold text-[#1d1d1f]">
+                Kho hàng ({products.filter(p => p.shopId === activeShop).length})
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowShopInventoryForm((v) => !v)}
+                className="min-h-[36px] px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white border border-black/[0.08] text-[#1d1d1f] shadow-xs active:scale-95 transition-all"
+              >
+                {showShopInventoryForm ? 'Đóng' : '+ Nhập hàng'}
+              </button>
             </div>
+
+            {showShopInventoryForm && (
+              <div className="bg-white rounded-3xl p-5 border border-black/[0.05] shadow-[0_2px_20px_rgba(0,0,0,0.03)] space-y-3">
+                <p className="text-xs font-semibold text-[#1d1d1f]">Nhập hàng mới</p>
+                <input 
+                  type="text" 
+                  placeholder="Tên sản phẩm" 
+                  value={invForm.name} 
+                  onChange={e => setInvForm({...invForm, name: e.target.value})}
+                  className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input 
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="Giá nhập gốc" 
+                    value={invForm.originalPrice} 
+                    onChange={e => setInvForm({...invForm, originalPrice: formatNumberInput(e.target.value)})}
+                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none tabular-nums"
+                  />
+                  <input 
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="Giá bán niêm yết" 
+                    value={invForm.sellingPrice} 
+                    onChange={e => setInvForm({...invForm, sellingPrice: formatNumberInput(e.target.value)})}
+                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none tabular-nums"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input 
+                    type="number" 
+                    min={0}
+                    placeholder="Số lượng" 
+                    value={invForm.stock} 
+                    onChange={e => setInvForm({...invForm, stock: e.target.value})}
+                    className="w-full bg-[#f5f5f7] border border-black/[0.04] px-3.5 py-2.5 rounded-xl text-xs outline-none tabular-nums"
+                  />
+                  <button 
+                    type="button"
+                    onClick={async () => {
+                      if (!invForm.name.trim() || !invForm.originalPrice || !invForm.sellingPrice) {
+                        showToast('Vui lòng nhập đầy đủ tên, giá nhập và giá bán', 'error');
+                        return;
+                      }
+                      setIsLoading(true);
+                      const newProd = {
+                        id: Date.now().toString(),
+                        shopId: activeShop,
+                        name: invForm.name.trim(),
+                        originalPrice: parseSmartAmount(invForm.originalPrice),
+                        sellingPrice: parseSmartAmount(invForm.sellingPrice),
+                        stock: Math.max(0, parseInt(invForm.stock, 10) || 0),
+                        importDate: new Date().toISOString()
+                      };
+                      try {
+                        await supabaseService.addShopProduct(newProd);
+                        setProducts([newProd, ...products]);
+                        setInvForm({ name: '', originalPrice: '', sellingPrice: '', stock: '1', date: new Date(), accountId: AccountType.MB });
+                        setShowShopInventoryForm(false);
+                        showToast('Đã thêm sản phẩm vào kho!', 'success');
+                      } catch (e) {
+                        showToast('Lỗi thêm sản phẩm', 'error');
+                      } finally {
+                        setIsLoading(false);
+                      }
+                    }}
+                    className="w-full py-2.5 bg-[#1d1d1f] hover:bg-black text-white font-medium rounded-xl text-xs active:scale-[0.98] transition-all"
+                  >
+                    + Thêm kho
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Product List with Quick Stock Adjust, Edit & Delete */}
             <div className="space-y-2">
-              <p className="text-[11px] font-semibold text-[#6e6e73] uppercase tracking-wider px-2">Danh sách kho hàng ({products.filter(p => p.shopId === activeShop).length})</p>
               <div className="bg-white rounded-2xl border border-black/[0.05] divide-y divide-black/[0.04] overflow-hidden">
                 {products.filter(p => p.shopId === activeShop).map(p => {
                   const isOut = Number(p.stock) <= 0;
@@ -2992,6 +2907,419 @@ export default function App() {
             onRestoreComplete={handleRestoreData}
             formatCurrency={formatCurrency}
         />
+
+        {/* Wallet Detail Inspection Bottom Sheet */}
+        <WalletDetailModal
+            account={inspectingWallet}
+            totalBalance={totalBalance}
+            transactions={transactions}
+            accounts={accounts}
+            onClose={() => setInspectingWalletId(null)}
+            onUpdateBalance={handleUpdateBalance}
+            onTransferFromWallet={(accId) => {
+              setInspectingWalletId(null);
+              setTransferFrom(accId);
+              const fallbackTo =
+                accounts.find((a) => a.id !== accId && a.id !== AccountType.TET_SAVING)?.id ||
+                AccountType.CASH;
+              setTransferTo(fallbackTo as AccountType);
+              setShowTransfer(true);
+            }}
+            onQuickExpenseOrTopUp={(accId) => {
+              setInspectingWalletId(null);
+              if (accId === AccountType.SAVING) {
+                const defaultFrom =
+                  accounts.find((a) => a.id === AccountType.MB)?.id || AccountType.CASH;
+                setTransferFrom(defaultFrom as AccountType);
+                setTransferTo(AccountType.SAVING);
+                setShowTransfer(true);
+              } else {
+                setQaType(TransactionType.EXPENSE);
+                setQaAccount(accId);
+                setShowQuickAddSheet(true);
+              }
+            }}
+            onViewHistoryForWallet={(accId) => {
+              setInspectingWalletId(null);
+              const hasMeTx = transactions.some(
+                (t) =>
+                  (t.accountId === accId || t.toAccountId === accId) &&
+                  (t.splitType === SplitType.ME_ONLY ||
+                    t.splitType === SplitType.SHARED ||
+                    t.type === TransactionType.TRANSFER ||
+                    t.type === TransactionType.INCOME) &&
+                  t.type !== TransactionType.SETTLEMENT
+              );
+              const hasMeoTx = transactions.some(
+                (t) =>
+                  (t.accountId === accId || t.toAccountId === accId) &&
+                  (t.splitType === SplitType.SHARED ||
+                    t.splitType === SplitType.MEO_ONLY ||
+                    t.splitType === SplitType.MEO_PAID) &&
+                  t.type !== TransactionType.SETTLEMENT
+              );
+              setHistoryFilter(!hasMeTx && hasMeoTx ? 'MEO' : 'ME');
+              setHistoryWalletFilter(accId);
+              setHistoryDatePreset('ALL');
+              setHistorySearch('');
+              setShowHistoryFilters(true);
+              setActiveTab('history');
+            }}
+            onEditTransaction={(tx) => {
+              setInspectingWalletId(null);
+              handleEditTransaction(tx);
+            }}
+        />
+
+        {/* Quick Add Transaction Bottom Sheet */}
+        {showQuickAddSheet && (
+          <div className="fixed inset-0 z-50 flex items-end justify-center">
+            <div
+              className="absolute inset-0 bg-black/40 backdrop-blur-sm transition-opacity"
+              onClick={() => setShowQuickAddSheet(false)}
+            />
+            <div className="bg-white w-full max-w-md max-h-[92vh] overflow-y-auto rounded-t-[32px] p-5 sm:p-6 shadow-2xl relative z-10 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] animate-slide-up border-t border-black/[0.06]">
+              <div className="w-10 h-1 bg-black/15 rounded-full mx-auto mb-4" />
+
+              {/* Header: Title + Date Pill + Close */}
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <h3 className="text-base font-semibold tracking-tight text-[#1d1d1f]">
+                  Ghi chép giao dịch
+                </h3>
+                <div className="flex items-center gap-2">
+                  <div className="inline-flex items-center gap-1.5 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] border border-black/[0.05] px-3 h-[34px] shrink-0 transition-colors">
+                    <span className="material-symbols-rounded text-sm text-[#0071e3] pointer-events-none">
+                      calendar_today
+                    </span>
+                    <DatePicker
+                      selected={qaDate}
+                      onChange={(date: Date | null) => date && setQaDate(date)}
+                      dateFormat="dd/MM/yyyy"
+                      locale={vi}
+                      formatWeekDay={formatShortWeekday}
+                      popperPlacement="bottom-end"
+                      className="w-[78px] text-xs font-semibold text-[#1d1d1f] outline-none bg-transparent cursor-pointer tabular-nums text-center"
+                      wrapperClassName="!w-[78px] !inline-block"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickAddSheet(false)}
+                    aria-label="Đóng ghi chép giao dịch"
+                    className="w-9 h-9 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] transition-colors"
+                  >
+                    <span className="material-symbols-rounded text-lg">close</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Segmented Control: Chi tiêu | Thu nhập */}
+              <div className="flex bg-[#f5f5f7] p-1 rounded-full mb-4">
+                <button
+                  type="button"
+                  onClick={() => setQaType(TransactionType.EXPENSE)}
+                  className={`flex-1 py-2 rounded-full text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+                    qaType === TransactionType.EXPENSE
+                      ? 'text-[#1d1d1f] bg-white shadow-sm'
+                      : 'text-[#6e6e73]'
+                  }`}
+                >
+                  <span className="material-symbols-rounded text-sm">arrow_upward</span>
+                  Chi tiêu
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQaType(TransactionType.INCOME)}
+                  className={`flex-1 py-2 rounded-full text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+                    qaType === TransactionType.INCOME
+                      ? 'text-[#1d7a34] bg-white shadow-sm'
+                      : 'text-[#6e6e73]'
+                  }`}
+                >
+                  <span className="material-symbols-rounded text-sm">arrow_downward</span>
+                  Thu nhập
+                </button>
+              </div>
+
+              {/* Hero Amount Input */}
+              <div className="mb-2.5 text-center">
+                <div className="inline-flex items-baseline justify-center">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoFocus
+                    size={Math.max((qaAmount || '0').length, 1)}
+                    value={qaAmount}
+                    onChange={(e) => setQaAmount(formatNumberInput(e.target.value))}
+                    placeholder="0"
+                    className={`w-auto min-w-[1ch] max-w-[240px] text-[36px] leading-none font-semibold tracking-tight text-center outline-none bg-transparent placeholder-black/15 tabular-nums ${
+                      qaType === TransactionType.INCOME ? 'text-[#1d7a34]' : 'text-[#1d1d1f]'
+                    }`}
+                  />
+                  <span className="text-sm font-semibold text-[#6e6e73] ml-1.5">₫</span>
+                </div>
+                {qaAmount && (
+                  <p className="text-[11px] font-medium text-[#6e6e73] mt-1 tabular-nums">
+                    {formatCurrency(parseSmartAmount(qaAmount))}
+                  </p>
+                )}
+              </div>
+
+              {/* Smart Amount Suggestions */}
+              <div className="flex items-center justify-center gap-1.5 overflow-x-auto no-scrollbar py-1 px-0.5 flex-wrap mb-4">
+                {getAmountSuggestions(qaAmount).map((sugg) => (
+                  <button
+                    key={sugg}
+                    type="button"
+                    onClick={() => setQaAmount(formatNumberInput(sugg.toString()))}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all active:scale-95 border tabular-nums ${
+                      parseSmartAmount(qaAmount) === sugg
+                        ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-sm'
+                        : 'bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#1d1d1f] border-black/[0.04]'
+                    }`}
+                  >
+                    {formatCurrency(sugg)}
+                  </button>
+                ))}
+              </div>
+
+              {/* Description + Suggestions */}
+              <div className="space-y-3 mb-5">
+                <div className="space-y-2">
+                  <div className="bg-[#f5f5f7] rounded-2xl px-3.5 py-2.5 flex items-center gap-2 border border-black/[0.03] focus-within:border-[#0071e3]/40 focus-within:bg-white transition-colors">
+                    <span className="material-symbols-rounded text-[#6e6e73] text-base shrink-0">
+                      edit_note
+                    </span>
+                    <input
+                      type="text"
+                      value={qaDesc}
+                      onChange={(e) => setQaDesc(e.target.value)}
+                      placeholder={
+                        qaType === TransactionType.INCOME
+                          ? 'Nguồn thu nhập (Lương, thưởng...)'
+                          : 'Nội dung chi tiêu (Cà phê, đi chợ...)'
+                      }
+                      className="w-full text-sm font-medium text-[#1d1d1f] placeholder-[#6e6e73]/70 outline-none bg-transparent py-0.5"
+                    />
+                    {qaDesc && (
+                      <button
+                        type="button"
+                        onClick={() => setQaDesc('')}
+                        aria-label="Xoá nội dung"
+                        className="w-7 h-7 rounded-full bg-black/[0.06] hover:bg-black/10 active:scale-90 flex items-center justify-center text-[#6e6e73] shrink-0 transition-all"
+                      >
+                        <span className="material-symbols-rounded text-sm">close</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {visibleDescriptionSuggestions.length > 0 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-0.5">
+                      {visibleDescriptionSuggestions.map((label) => {
+                        const isSelected = qaDesc.trim().toLowerCase() === label.toLowerCase();
+                        return (
+                          <button
+                            key={label}
+                            type="button"
+                            onClick={() => setQaDesc(label)}
+                            className={`whitespace-nowrap shrink-0 min-h-[34px] px-3 py-1 rounded-full text-xs font-medium transition-all active:scale-95 border ${
+                              isSelected
+                                ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-xs'
+                                : 'bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#1d1d1f] border-black/[0.05]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Wallet Selection */}
+                <div>
+                  <p className="text-xs font-medium text-[#6e6e73] mb-1.5 px-1">Ví thanh toán</p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[AccountType.MB, AccountType.TCB, AccountType.CASH].map((type) => {
+                      const acc = accounts.find((a) => a.id === type);
+                      if (!acc) return null;
+                      const isSelected = qaAccount === acc.id;
+                      return (
+                        <button
+                          key={acc.id}
+                          type="button"
+                          onClick={() => setQaAccount(acc.id as AccountType)}
+                          className={`min-h-[42px] py-2 px-2.5 rounded-xl text-xs font-medium transition-all active:scale-[0.98] border text-center truncate ${
+                            isSelected
+                              ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-sm'
+                              : 'bg-[#f5f5f7] text-[#1d1d1f] border-transparent hover:border-black/10'
+                          }`}
+                        >
+                          {acc.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Split Options - Only for Expense */}
+                {qaType === TransactionType.EXPENSE && (
+                  <div>
+                    <p className="text-xs font-medium text-[#6e6e73] mb-1.5 px-1">
+                      Phân bổ chi phí
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {SPLIT_OPTIONS.map((opt) => {
+                        const isSelected = qaSplit === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setQaSplit(opt.id as SplitType)}
+                            className={`min-h-[42px] px-2.5 py-2 rounded-xl text-xs font-medium border text-left flex items-center gap-2 transition-all active:scale-[0.98] ${
+                              isSelected
+                                ? 'bg-[#0071e3]/10 border-[#0071e3] text-[#0071e3] font-semibold'
+                                : 'bg-[#f5f5f7] border-transparent text-[#1d1d1f] hover:border-black/10'
+                            }`}
+                          >
+                            <span className="material-symbols-rounded text-sm shrink-0">
+                              {opt.icon}
+                            </span>
+                            <span className="truncate">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleQuickAdd}
+                disabled={!qaAmount || !qaDesc}
+                className={`w-full min-h-[48px] py-3 rounded-full font-semibold text-sm text-white shadow-sm active:scale-[0.98] transition-all flex items-center justify-center gap-2 ${
+                  !qaAmount || !qaDesc
+                    ? 'bg-black/20 text-white/50 cursor-not-allowed'
+                    : 'bg-[#1d1d1f] hover:bg-black text-white'
+                }`}
+              >
+                <span className="material-symbols-rounded text-base">check</span>
+                {qaType === TransactionType.INCOME
+                  ? 'Lưu thu nhập'
+                  : qaSplit === SplitType.MEO_PAID
+                  ? 'Xác nhận Mèo trả'
+                  : 'Lưu chi tiêu'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Unified Utilities Action Sheet (··· Menu) */}
+        {showUtilitiesMenu && (
+          <div className="fixed inset-0 z-50 flex items-end justify-center">
+            <div
+              className="absolute inset-0 bg-black/40 backdrop-blur-sm transition-opacity"
+              onClick={() => setShowUtilitiesMenu(false)}
+            />
+            <div className="bg-white w-full max-w-md rounded-t-[32px] p-5 sm:p-6 shadow-2xl relative z-10 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] animate-slide-up border-t border-black/[0.06] space-y-4">
+              <div className="w-10 h-1 bg-black/15 rounded-full mx-auto" />
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-semibold tracking-tight text-[#1d1d1f]">Tiện ích</h3>
+                <button
+                  type="button"
+                  onClick={() => setShowUtilitiesMenu(false)}
+                  aria-label="Đóng menu tiện ích"
+                  className="w-9 h-9 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] flex items-center justify-center text-[#6e6e73]"
+                >
+                  <span className="material-symbols-rounded text-lg">close</span>
+                </button>
+              </div>
+
+              <div className="bg-[#f5f5f7] rounded-2xl border border-black/[0.04] divide-y divide-black/[0.05] overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowUtilitiesMenu(false);
+                    setShowPinSettings(true);
+                  }}
+                  className="w-full min-h-[56px] px-4 py-3 text-left flex items-center justify-between gap-3 hover:bg-black/[0.03] transition-colors"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-white border border-black/[0.05] flex items-center justify-center text-[#1d1d1f]">
+                      <span className="material-symbols-rounded text-lg">lock</span>
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold text-[#1d1d1f]">Bảo mật Face ID & Mã PIN</p>
+                      <p className="text-xs text-[#6e6e73]">Quản lý khoá sinh trắc học và đổi PIN</p>
+                    </div>
+                  </div>
+                  <span className="material-symbols-rounded text-lg text-[#86868b]">chevron_right</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowUtilitiesMenu(false);
+                    setShowBackupModal(true);
+                  }}
+                  className="w-full min-h-[56px] px-4 py-3 text-left flex items-center justify-between gap-3 hover:bg-black/[0.03] transition-colors"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-white border border-black/[0.05] flex items-center justify-center text-[#1d7a34]">
+                      <span className="material-symbols-rounded text-lg">cloud_sync</span>
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold text-[#1d1d1f]">Sao lưu & Phục hồi</p>
+                      <p className="text-xs text-[#6e6e73]">Xuất hoặc khôi phục dữ liệu JSON</p>
+                    </div>
+                  </div>
+                  <span className="material-symbols-rounded text-lg text-[#86868b]">chevron_right</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowUtilitiesMenu(false);
+                    setShowApplePayGuide(true);
+                  }}
+                  className="w-full min-h-[56px] px-4 py-3 text-left flex items-center justify-between gap-3 hover:bg-black/[0.03] transition-colors"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-white border border-black/[0.05] flex items-center justify-center text-[#0071e3]">
+                      <span className="material-symbols-rounded text-lg">contactless</span>
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold text-[#1d1d1f]">Tự động hoá Apple Pay</p>
+                      <p className="text-xs text-[#6e6e73]">Phím tắt ghi chi tiêu khi chạm thanh toán</p>
+                    </div>
+                  </div>
+                  <span className="material-symbols-rounded text-lg text-[#86868b]">chevron_right</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowUtilitiesMenu(false);
+                    setIsPinUnlocked(false);
+                  }}
+                  className="w-full min-h-[56px] px-4 py-3 text-left flex items-center justify-between gap-3 hover:bg-black/[0.03] transition-colors"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-white border border-black/[0.05] flex items-center justify-center text-[#ff3b30]">
+                      <span className="material-symbols-rounded text-lg">verified_user</span>
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold text-[#1d1d1f]">Khoá ứng dụng ngay</p>
+                      <p className="text-xs text-[#6e6e73]">Yêu cầu Face ID hoặc Mã PIN để mở lại</p>
+                    </div>
+                  </div>
+                  <span className="material-symbols-rounded text-lg text-[#86868b]">chevron_right</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Delete Modal */}
         {deletingTx && (

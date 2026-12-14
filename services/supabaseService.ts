@@ -592,6 +592,12 @@ export const restoreBackupToDatabase = async (data: {
 
     // 6. Shop Finances
     if (data.shopFinances && data.shopFinances.length > 0) {
+        data.shopFinances.forEach(f => {
+            const accId = f.accountId || f.account_id;
+            if (f.id && accId) {
+                saveShopFinanceAccountMap(String(f.id), accId);
+            }
+        });
         const dbFinances = data.shopFinances.map(f => ({
             id: String(f.id),
             shop_id: f.shopId || f.shop_id || '1',
