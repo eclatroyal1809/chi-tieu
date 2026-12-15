@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { AccountType, Account, Transaction, SplitType, TransactionType, ShopProduct, ShopOrder } from './types';
 import { INITIAL_ACCOUNTS, SPLIT_OPTIONS, MEO_NAME } from './constants';
-import { AccountCard } from './components/AccountCard';
+import { AccountCard, getWalletVisualTheme } from './components/AccountCard';
 import { WalletDetailModal } from './components/WalletDetailModal';
 import { BillGenerator } from './components/BillGenerator';
 import { MonthlyStats } from './components/MonthlyStats';
@@ -79,6 +79,7 @@ export default function App() {
 
   // Less-is-more UI Sheet & Progressive Disclosure States
   const [inspectingWalletId, setInspectingWalletId] = useState<AccountType | null>(null);
+  const [isWalletDeckExpanded, setIsWalletDeckExpanded] = useState(false);
   const [showQuickAddSheet, setShowQuickAddSheet] = useState(false);
   const [showUtilitiesMenu, setShowUtilitiesMenu] = useState(false);
   const [showHistoryFilters, setShowHistoryFilters] = useState(false);
@@ -133,6 +134,7 @@ export default function App() {
   const [transferAmount, setTransferAmount] = useState('');
   const [transferFrom, setTransferFrom] = useState<AccountType>(AccountType.MB);
   const [transferTo, setTransferTo] = useState<AccountType>(AccountType.CASH);
+  const [isSubmittingTx, setIsSubmittingTx] = useState(false);
 
   // Shop State
   const [activeShop] = useState<string>('elank');
@@ -546,12 +548,6 @@ export default function App() {
     return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(amount);
   };
 
-  const formatShortCurrency = (amount: number) => {
-     if (amount >= 1000000) return (amount / 1000000).toFixed(1) + 'tr';
-     if (amount >= 1000) return (amount / 1000).toFixed(0) + 'k';
-     return amount;
-  };
-
   const formatCompactSuggestion = (amount: number) => {
     if (amount >= 1000000) {
       return `${(amount / 1000000).toLocaleString('vi-VN', { maximumFractionDigits: 2 })}tr`;
@@ -592,11 +588,14 @@ export default function App() {
     }
   };
 
+  const isLockedBySettlement = (tx: Transaction) =>
+    Boolean(tx.isSettled && tx.settlementId && tx.type !== TransactionType.SETTLEMENT);
+
   const handleDeleteTransaction = (id: string) => {
     const tx = transactions.find(t => t.id === id);
     if (!tx) return;
 
-    if (tx.isSettled && tx.type !== TransactionType.SETTLEMENT && tx.type !== TransactionType.INCOME) {
+    if (isLockedBySettlement(tx)) {
         showToast('Giao dịch này đã quyết toán. Vui lòng xoá Hoá đơn thanh toán trước.', 'error');
         return;
     }
@@ -605,7 +604,8 @@ export default function App() {
   };
 
   const confirmDelete = async () => {
-    if (!deletingTx) return;
+    if (!deletingTx || isSubmittingTx) return;
+    setIsSubmittingTx(true);
     const { id, amount, accountId, toAccountId, type, splitType } = deletingTx;
 
     const updates: { id: string, amount: number }[] = [];
@@ -652,11 +652,17 @@ export default function App() {
     } catch (error) {
         console.error("Error deleting transaction", error);
         showToast('Có lỗi khi xoá giao dịch!', 'error');
+    } finally {
+        setIsSubmittingTx(false);
     }
     setDeletingTx(null);
   };
 
   const handleEditTransaction = (tx: Transaction) => {
+    if (isLockedBySettlement(tx)) {
+      showToast('Giao dịch này đã quyết toán — hãy xoá Hoá đơn thanh toán trước nếu cần sửa.', 'error');
+      return;
+    }
     setEditingTx(tx);
     setEditAmount(formatNumberInput(tx.amount.toString()));
     setEditDesc(tx.description);
@@ -666,7 +672,7 @@ export default function App() {
   };
 
   const confirmEdit = async () => {
-    if (!editingTx) return;
+    if (!editingTx || isSubmittingTx) return;
     
     const newAmount = parseSmartAmount(editAmount);
     if (newAmount <= 0 || !editDesc.trim()) {
@@ -719,6 +725,7 @@ export default function App() {
         splitType: nextSplitType
     };
 
+    setIsSubmittingTx(true);
     try {
         for (const update of updates) {
             await supabaseService.updateAccountBalance(update.id, update.amount);
@@ -737,6 +744,8 @@ export default function App() {
     } catch (error) {
         console.error("Error updating transaction", error);
         showToast('Có lỗi khi cập nhật giao dịch!', 'error');
+    } finally {
+        setIsSubmittingTx(false);
     }
   };
 
@@ -754,6 +763,8 @@ export default function App() {
       message: `Xác nhận ${MEO_NAME} nạp quỹ 300.000đ vào ví MB Bank.`,
       confirmLabel: 'Xác nhận nạp',
       onConfirm: async () => {
+        if (isSubmittingTx) return;
+        setIsSubmittingTx(true);
         const newTx: Transaction = {
           id: Date.now().toString(),
           date: new Date().toISOString(),
@@ -778,30 +789,34 @@ export default function App() {
           console.error('Lỗi nạp quỹ', e);
           setConfirmDialog(null);
           showToast('Lỗi kết nối khi nạp quỹ.', 'error');
+        } finally {
+          setIsSubmittingTx(false);
         }
       }
     });
   };
 
   const handleQuickAdd = async () => {
-    if (!qaDesc || !qaAmount) return;
+    if (isSubmittingTx) return;
+    const trimmedDesc = qaDesc.trim();
+    if (!trimmedDesc || !qaAmount) return;
 
     const amountVal = parseSmartAmount(qaAmount);
     if (amountVal <= 0) return;
 
+    const currentAcc = accounts.find(a => a.id === qaAccount);
+    if (!currentAcc) return;
+
     const newTx: Transaction = {
         id: Date.now().toString(),
         date: qaDate.toISOString(),
-        description: qaDesc,
+        description: trimmedDesc,
         amount: amountVal,
         accountId: qaAccount,
         splitType: qaType === TransactionType.INCOME ? SplitType.ME_ONLY : qaSplit,
         type: qaType,
         isSettled: qaType === TransactionType.INCOME ? true : false
     };
-
-    const currentAcc = accounts.find(a => a.id === qaAccount);
-    if (!currentAcc) return;
 
     let newBalance = currentAcc.balance;
     if (qaType === TransactionType.INCOME) {
@@ -812,6 +827,7 @@ export default function App() {
         }
     }
 
+    setIsSubmittingTx(true);
     try {
         const promises: Promise<any>[] = [supabaseService.addTransaction(newTx)];
         if (newBalance !== currentAcc.balance) {
@@ -834,11 +850,14 @@ export default function App() {
     } catch (error) {
         console.error("Error adding transaction", error);
         showToast('Lỗi kết nối. Vui lòng thử lại.', 'error');
+    } finally {
+        setIsSubmittingTx(false);
     }
   };
 
   // Standardized internal transfer without TET_SAVING
   const handleTransfer = async () => {
+    if (isSubmittingTx) return;
     const amountVal = parseSmartAmount(transferAmount);
     if (amountVal <= 0) return;
     if (transferFrom === transferTo) return;
@@ -862,6 +881,7 @@ export default function App() {
     const newFromBalance = fromAcc.balance - amountVal;
     const newToBalance = toAcc.balance + amountVal;
 
+    setIsSubmittingTx(true);
     try {
         await Promise.all([
             supabaseService.addTransaction(newTx),
@@ -882,6 +902,8 @@ export default function App() {
     } catch (error) {
         console.error("Error transferring", error);
         showToast('Lỗi chuyển tiền.', 'error');
+    } finally {
+        setIsSubmittingTx(false);
     }
   };
 
@@ -1173,29 +1195,90 @@ export default function App() {
           <span>Ghi giao dịch</span>
         </button>
 
-        {/* 4. Minimalist Apple Wallet Grouped List */}
-        <section className="space-y-2.5">
-          <div className="flex items-center justify-between px-1">
-            <h2 className="text-base font-semibold tracking-tight text-[#1d1d1f]">Ví của tôi</h2>
-            <button
-              type="button"
-              onClick={() => setShowTransfer(true)}
-              className="min-h-[36px] px-2 py-1 text-xs font-semibold text-[#0071e3] hover:opacity-80 active:scale-95 transition-all flex items-center gap-1 whitespace-nowrap"
-            >
-              <span className="material-symbols-rounded text-base">swap_horiz</span>
-              <span>Chuyển ví</span>
-            </button>
+        {/* 4. Interactive Apple Wallet Metallic Card Stack */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <h2 className="text-base font-semibold tracking-tight text-[#1d1d1f] whitespace-nowrap">
+              Ví của tôi
+            </h2>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {visibleAccounts.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setIsWalletDeckExpanded((prev) => !prev)}
+                  aria-expanded={isWalletDeckExpanded}
+                  className="min-h-[40px] px-3 py-1.5 rounded-full bg-black/[0.04] hover:bg-black/[0.08] text-xs font-semibold text-[#1d1d1f] active:scale-95 transition-all flex items-center gap-1 whitespace-nowrap"
+                >
+                  <span className="material-symbols-rounded text-[16px]">
+                    {isWalletDeckExpanded ? 'unfold_less' : 'layers'}
+                  </span>
+                  <span>{isWalletDeckExpanded ? 'Thu gọn' : 'Xòe thẻ'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowTransfer(true)}
+                className="min-h-[40px] px-2.5 py-1.5 text-xs font-semibold text-[#0071e3] hover:opacity-80 active:scale-95 transition-all flex items-center gap-1 whitespace-nowrap"
+              >
+                <span className="material-symbols-rounded text-base">swap_horiz</span>
+                <span>Chuyển ví</span>
+              </button>
+            </div>
           </div>
 
-          <div className="bg-white rounded-3xl border border-black/[0.05] shadow-[0_2px_20px_rgba(0,0,0,0.03)] divide-y divide-black/[0.05] overflow-hidden">
-            {visibleAccounts.map((acc) => (
-              <AccountCard
-                key={acc.id}
-                account={acc}
-                onSelect={() => setInspectingWalletId(acc.id)}
-              />
-            ))}
-          </div>
+          {(() => {
+            const CARD_HEIGHT = 156;
+            const STACK_PEEK = 56;
+            const EXPANDED_GAP = 12;
+            const count = visibleAccounts.length;
+            const collapsedHeight = count > 0 ? (count - 1) * STACK_PEEK + CARD_HEIGHT : 0;
+            const expandedHeight = count > 0 ? count * CARD_HEIGHT + Math.max(0, count - 1) * EXPANDED_GAP : 0;
+
+            return (
+              <motion.div
+                className="relative w-full"
+                initial={false}
+                animate={{ height: isWalletDeckExpanded ? expandedHeight : collapsedHeight }}
+                transition={{ type: 'spring', stiffness: 360, damping: 34, mass: 0.9 }}
+              >
+                {visibleAccounts.map((acc, index) => {
+                  const isFrontCard = index === count - 1;
+                  const isPeeking = !isWalletDeckExpanded && !isFrontCard;
+                  const targetY = isWalletDeckExpanded
+                    ? index * (CARD_HEIGHT + EXPANDED_GAP)
+                    : index * STACK_PEEK;
+                  const targetScale = !isWalletDeckExpanded
+                    ? 1 - (count - 1 - index) * 0.018
+                    : 1;
+
+                  return (
+                    <motion.div
+                      key={acc.id}
+                      initial={false}
+                      animate={{ y: targetY, scale: targetScale }}
+                      transition={{ type: 'spring', stiffness: 360, damping: 34, mass: 0.9 }}
+                      style={{ zIndex: index + 1, transformOrigin: 'top center' }}
+                      className="absolute top-0 inset-x-0"
+                    >
+                      <AccountCard
+                        account={acc}
+                        totalBalance={totalBalance}
+                        isPeeking={isPeeking}
+                        isStacked={!isWalletDeckExpanded}
+                        onSelect={() => {
+                          if (!isWalletDeckExpanded && !isFrontCard) {
+                            setIsWalletDeckExpanded(true);
+                          } else {
+                            setInspectingWalletId(acc.id);
+                          }
+                        }}
+                      />
+                    </motion.div>
+                  );
+                })}
+              </motion.div>
+            );
+          })()}
         </section>
 
         {/* 5. Calm Monthly Cashflow Overview */}
@@ -1206,66 +1289,71 @@ export default function App() {
 
   // HISTORY SCREEN (Apple Wallet Feed with Search, Wallet & Date Range Filters)
   const renderHistory = () => {
-    const query = historySearch.trim().toLowerCase();
+    const rawQuery = historySearch.trim();
+    const normQuery = normalizeViText(rawQuery);
     const now = new Date();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const sevenDaysAgo = startOfToday - 6 * 24 * 60 * 60 * 1000;
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
 
-    const filteredTransactions = transactions.filter(t => {
-      // 1. Segment filter (Mèo / Tôi / Hoá đơn)
-      let matchesSegment = true;
-      if (historyFilter === 'BILL') {
-        matchesSegment = t.type === TransactionType.SETTLEMENT;
-      } else if (historyFilter === 'ME') {
-        matchesSegment = (
-          (t.splitType === SplitType.ME_ONLY || t.splitType === SplitType.SHARED || t.type === TransactionType.TRANSFER || t.type === TransactionType.INCOME) && 
-          t.type !== TransactionType.SETTLEMENT
-        );
-      } else if (historyFilter === 'MEO') {
-        matchesSegment = (
-          (t.splitType === SplitType.SHARED || t.splitType === SplitType.MEO_ONLY || t.splitType === SplitType.MEO_PAID) && 
-          t.type !== TransactionType.SETTLEMENT
-        );
-      }
-      if (!matchesSegment) return false;
-
-      // 2. Wallet filter
-      if (historyWalletFilter !== 'ALL') {
-        if (t.accountId !== historyWalletFilter && t.toAccountId !== historyWalletFilter) {
-          return false;
+    const filteredTransactions = transactions
+      .filter(t => {
+        // 1. Segment filter (Mèo / Tôi / Hoá đơn)
+        let matchesSegment = true;
+        if (historyFilter === 'BILL') {
+          matchesSegment = t.type === TransactionType.SETTLEMENT;
+        } else if (historyFilter === 'ME') {
+          matchesSegment = (
+            (t.splitType === SplitType.ME_ONLY || t.splitType === SplitType.SHARED || t.type === TransactionType.TRANSFER || t.type === TransactionType.INCOME) && 
+            t.type !== TransactionType.SETTLEMENT
+          );
+        } else if (historyFilter === 'MEO') {
+          matchesSegment = (
+            (t.splitType === SplitType.SHARED || t.splitType === SplitType.MEO_ONLY || t.splitType === SplitType.MEO_PAID) && 
+            t.type !== TransactionType.SETTLEMENT
+          );
         }
-      }
+        if (!matchesSegment) return false;
 
-      // 3. Date range filter
-      const txTime = new Date(t.date).getTime();
-      if (historyDatePreset === 'TODAY') {
-        if (txTime < startOfToday) return false;
-      } else if (historyDatePreset === '7D') {
-        if (txTime < sevenDaysAgo) return false;
-      } else if (historyDatePreset === 'MONTH') {
-        if (txTime < startOfMonth) return false;
-      } else if (historyDatePreset === 'CUSTOM') {
-        if (historyStartDate) {
-          const sTime = new Date(historyStartDate.getFullYear(), historyStartDate.getMonth(), historyStartDate.getDate()).getTime();
-          if (txTime < sTime) return false;
+        // 2. Wallet filter
+        if (historyWalletFilter !== 'ALL') {
+          if (t.accountId !== historyWalletFilter && t.toAccountId !== historyWalletFilter) {
+            return false;
+          }
         }
-        if (historyEndDate) {
-          const eTime = new Date(historyEndDate.getFullYear(), historyEndDate.getMonth(), historyEndDate.getDate(), 23, 59, 59, 999).getTime();
-          if (txTime > eTime) return false;
+
+        // 3. Date range filter
+        const txTime = new Date(t.date).getTime();
+        if (historyDatePreset === 'TODAY') {
+          if (txTime < startOfToday) return false;
+        } else if (historyDatePreset === '7D') {
+          if (txTime < sevenDaysAgo) return false;
+        } else if (historyDatePreset === 'MONTH') {
+          if (txTime < startOfMonth) return false;
+        } else if (historyDatePreset === 'CUSTOM') {
+          if (historyStartDate) {
+            const sTime = new Date(historyStartDate.getFullYear(), historyStartDate.getMonth(), historyStartDate.getDate()).getTime();
+            if (txTime < sTime) return false;
+          }
+          if (historyEndDate) {
+            const eTime = new Date(historyEndDate.getFullYear(), historyEndDate.getMonth(), historyEndDate.getDate(), 23, 59, 59, 999).getTime();
+            if (txTime > eTime) return false;
+          }
         }
-      }
 
-      // 4. Keyword search
-      if (query) {
-        const descMatch = t.description.toLowerCase().includes(query);
-        const accName = accounts.find(a => a.id === t.accountId)?.name.toLowerCase() || '';
-        const accMatch = accName.includes(query);
-        if (!descMatch && !accMatch) return false;
-      }
+        // 4. Keyword search (accent-insensitive, includes source & destination wallets)
+        if (normQuery) {
+          const descMatch = normalizeViText(t.description || '').includes(normQuery);
+          const accName = normalizeViText(accounts.find(a => a.id === t.accountId)?.name || '');
+          const toAccName = t.toAccountId ? normalizeViText(accounts.find(a => a.id === t.toAccountId)?.name || '') : '';
+          if (!descMatch && !accName.includes(normQuery) && !toAccName.includes(normQuery)) {
+            return false;
+          }
+        }
 
-      return true;
-    });
+        return true;
+      })
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
     const groupedTxs = groupTransactionsByDate(filteredTransactions);
     const sortedDates = Object.keys(groupedTxs).sort((a, b) => {
@@ -1275,14 +1363,14 @@ export default function App() {
     });
 
     const totalIn = filteredTransactions
-      .filter(t => t.type === TransactionType.INCOME || t.splitType === SplitType.MEO_PAID || t.type === TransactionType.SETTLEMENT)
-      .reduce((sum, t) => sum + (t.splitType === SplitType.SHARED ? t.amount / 2 : t.amount), 0);
+      .filter(t => t.type === TransactionType.INCOME || t.type === TransactionType.SETTLEMENT)
+      .reduce((sum, t) => sum + t.amount, 0);
     
     const totalOut = filteredTransactions
       .filter(t => t.type === TransactionType.EXPENSE && t.splitType !== SplitType.MEO_PAID)
       .reduce((sum, t) => sum + (t.splitType === SplitType.SHARED ? t.amount / 2 : t.amount), 0);
 
-    const hasActiveExtraFilters = Boolean(query) || historyWalletFilter !== 'ALL' || historyDatePreset !== 'ALL';
+    const hasActiveExtraFilters = Boolean(rawQuery) || historyWalletFilter !== 'ALL' || historyDatePreset !== 'ALL';
 
     const activeFilterCount =
       (historyWalletFilter !== 'ALL' ? 1 : 0) + (historyDatePreset !== 'ALL' ? 1 : 0);
@@ -1422,7 +1510,7 @@ export default function App() {
                       customInput={
                         <DatePickerTriggerButton
                           placeholder="Chọn ngày"
-                          className="w-full text-left text-xs font-semibold text-[#1d1d1f] bg-transparent outline-none cursor-pointer"
+                          className={`w-full text-left text-xs font-semibold text-[#1d1d1f] bg-transparent outline-none cursor-pointer ${historyStartDate ? 'pr-6' : ''}`}
                         />
                       }
                     />
@@ -1440,7 +1528,7 @@ export default function App() {
                       customInput={
                         <DatePickerTriggerButton
                           placeholder="Chọn ngày"
-                          className="w-full text-left text-xs font-semibold text-[#1d1d1f] bg-transparent outline-none cursor-pointer"
+                          className={`w-full text-left text-xs font-semibold text-[#1d1d1f] bg-transparent outline-none cursor-pointer ${historyEndDate ? 'pr-6' : ''}`}
                         />
                       }
                     />
@@ -1472,13 +1560,13 @@ export default function App() {
 
         {/* Minimalist Unboxed Hairline Summary */}
         <div className="bg-white rounded-2xl border border-black/[0.05] shadow-[0_2px_12px_rgba(0,0,0,0.02)] grid grid-cols-2 divide-x divide-black/[0.05] p-4">
-          <div className="pr-3">
+          <div className="pr-3 min-w-0">
             <p className="text-xs font-medium text-[#6e6e73] mb-0.5">Tổng thu</p>
-            <p className="text-lg font-semibold text-[#1d7a34] tabular-nums">{formatShortCurrency(totalIn)}</p>
+            <p className="text-base sm:text-lg font-semibold text-[#1d7a34] tabular-nums truncate">{formatCurrency(totalIn)}</p>
           </div>
-          <div className="pl-4">
+          <div className="pl-4 min-w-0">
             <p className="text-xs font-medium text-[#6e6e73] mb-0.5">Tổng chi</p>
-            <p className="text-lg font-semibold text-[#1d1d1f] tabular-nums">{formatShortCurrency(totalOut)}</p>
+            <p className="text-base sm:text-lg font-semibold text-[#1d1d1f] tabular-nums truncate">{formatCurrency(totalOut)}</p>
           </div>
         </div>
         
@@ -1508,76 +1596,95 @@ export default function App() {
                     const isSettlement = t.type === TransactionType.SETTLEMENT;
                     const isShared = t.splitType === SplitType.SHARED;
                     const isIncome = t.type === TransactionType.INCOME;
+                    const isMeoDeposit = isIncome && isMeoPaid;
+                    const isMeoDirectExpense = !isIncome && isMeoPaid;
                     const displayAmount = isShared ? t.amount / 2 : t.amount;
+                    const locked = isLockedBySettlement(t);
 
                     return (
-                      <div key={t.id} className="p-3.5 flex items-center gap-3 hover:bg-black/[0.01] transition-colors">
+                      <div
+                        key={t.id}
+                        onClick={() => {
+                          if (isSettlement) handleViewBill(t);
+                        }}
+                        className={`px-3 py-3.5 flex items-center gap-2.5 hover:bg-black/[0.01] transition-colors ${isSettlement ? 'cursor-pointer' : ''}`}
+                      >
                         <div 
-                          onClick={() => isSettlement && handleViewBill(t)}
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                             isSettlement ? 'bg-[#5856d6]/10 text-[#5856d6]' :
-                            isMeoPaid || isIncome ? 'bg-[#34c759]/10 text-[#34c759]' :
+                            isIncome ? 'bg-[#34c759]/10 text-[#34c759]' :
+                            isMeoDirectExpense ? 'bg-[#ff9500]/10 text-[#c96f00]' :
                             isTransfer ? 'bg-[#0071e3]/10 text-[#0071e3]' :
                             'bg-black/[0.04] text-[#1d1d1f]'
-                          } ${isSettlement ? 'cursor-pointer' : ''}`}
+                          }`}
                         >
-                          <span className="material-symbols-rounded text-lg">
+                          <span className="material-symbols-rounded text-[17px]">
                             {isSettlement ? 'receipt' : isMeoPaid ? 'price_check' : isIncome ? 'trending_up' : isTransfer ? 'swap_horiz' : 'shopping_bag'}
                           </span>
                         </div>
 
-                        <div className="flex-1 min-w-0" onClick={() => isSettlement && handleViewBill(t)}>
+                        <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-1.5 mb-0.5">
-                            <h5 className="font-semibold text-xs text-[#1d1d1f] truncate">{t.description}</h5>
-                            {t.isSettled && !isSettlement && (
-                              <span className="material-symbols-rounded text-xs text-[#0071e3]" title="Đã quyết toán">verified</span>
+                            <h5 className="font-semibold text-[13px] text-[#1d1d1f] truncate">{t.description}</h5>
+                            {locked && (
+                              <span className="material-symbols-rounded text-xs text-[#0071e3] shrink-0" title="Đã quyết toán">verified</span>
                             )}
                           </div>
                           
-                          <div className="flex items-center gap-1.5 text-[11px] text-[#6e6e73]">
-                            <span>{accounts.find(a => a.id === t.accountId)?.name}</span>
+                          <div className="flex items-center gap-1 text-[11px] text-[#6e6e73] truncate">
+                            <span className="shrink-0">{accounts.find(a => a.id === t.accountId)?.name}</span>
                             {isTransfer && t.toAccountId && (
-                              <span>→ {accounts.find(a => a.id === t.toAccountId)?.name}</span>
+                              <span className="truncate">→ {accounts.find(a => a.id === t.toAccountId)?.name}</span>
                             )}
                             {!isTransfer && !isSettlement && !isIncome && (
                               <>
                                 <span>·</span>
-                                <span>{SPLIT_OPTIONS.find(o => o.id === t.splitType)?.label}</span>
+                                <span className="truncate">{SPLIT_OPTIONS.find(o => o.id === t.splitType)?.label}</span>
+                              </>
+                            )}
+                            {isMeoDeposit && (
+                              <>
+                                <span>·</span>
+                                <span className="truncate">Mèo đóng quỹ</span>
                               </>
                             )}
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <p className={`font-semibold text-xs tracking-tight tabular-nums ${
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <p className={`font-semibold text-[12.5px] tracking-tight tabular-nums mr-0.5 ${
                             isSettlement ? 'text-[#5856d6]' :
-                            isMeoPaid || isIncome ? 'text-[#34c759]' :
-                            isTransfer ? 'text-[#6e6e73]' :
+                            isIncome ? 'text-[#1d7a34]' :
+                            isMeoDirectExpense || isTransfer ? 'text-[#6e6e73]' :
                             'text-[#1d1d1f]'
                           }`}>
-                            {isMeoPaid || isSettlement || isIncome ? '+' : isTransfer ? '' : '-'}{formatShortCurrency(displayAmount)}
+                            {isSettlement || isIncome ? '+' : isTransfer || isMeoDirectExpense ? '' : '-'}{formatCurrency(displayAmount)}
                           </p>
                           
-                          {(!t.isSettled || t.type === TransactionType.SETTLEMENT || (t.type === TransactionType.INCOME && t.splitType === SplitType.MEO_PAID)) ? (
-                            <div className="flex items-center">
+                          {!locked ? (
+                            <div className="flex items-center -mr-1">
                               <button 
+                                type="button"
                                 onClick={(e) => { e.stopPropagation(); handleEditTransaction(t); }} 
-                                className="w-8 h-8 rounded-full flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] hover:bg-black/[0.04] transition-colors"
+                                className="w-9 h-9 rounded-full flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] hover:bg-black/[0.04] active:scale-95 transition-all"
                                 title="Sửa giao dịch"
+                                aria-label="Sửa giao dịch"
                               >
-                                <span className="material-symbols-rounded text-sm">edit</span>
+                                <span className="material-symbols-rounded text-[16px]">edit</span>
                               </button>
                               <button 
+                                type="button"
                                 onClick={(e) => { e.stopPropagation(); handleDeleteTransaction(t.id); }} 
-                                className="w-8 h-8 rounded-full flex items-center justify-center text-[#6e6e73] hover:text-[#ff3b30] hover:bg-[#ff3b30]/10 transition-colors"
+                                className="w-9 h-9 rounded-full flex items-center justify-center text-[#6e6e73] hover:text-[#ff3b30] hover:bg-[#ff3b30]/10 active:scale-95 transition-all"
                                 title="Xoá giao dịch"
+                                aria-label="Xoá giao dịch"
                               >
-                                <span className="material-symbols-rounded text-sm">delete</span>
+                                <span className="material-symbols-rounded text-[16px]">delete</span>
                               </button>
                             </div>
                           ) : (
-                            <div className="w-7 h-7 flex items-center justify-center text-[#6e6e73]/50" title="Đã khoá">
-                              <span className="material-symbols-rounded text-xs">lock</span>
+                            <div className="w-8 h-9 flex items-center justify-center text-[#6e6e73]/50" title="Đã quyết toán">
+                              <span className="material-symbols-rounded text-sm">lock</span>
                             </div>
                           )}
                         </div>
@@ -2816,39 +2923,71 @@ export default function App() {
         </div>
 
         {/* Transfer Modal with Amount Suggestions */}
-        {showTransfer && (
-            <div className="fixed inset-0 z-50 flex items-end justify-center">
+        {showTransfer && (() => {
+            const fromAccObj = accounts.find(a => a.id === transferFrom);
+            const toAccObj = accounts.find(a => a.id === transferTo);
+            const transferCandidates = accounts.filter(a => a.id !== AccountType.TET_SAVING);
+
+            return (
+              <div className="fixed inset-0 z-50 flex items-end justify-center">
                 <div className="absolute inset-0 bg-black/40 backdrop-blur-sm transition-opacity" onClick={() => setShowTransfer(false)}></div>
                 <div className="bg-white w-full max-w-md rounded-t-[32px] p-6 shadow-2xl relative z-10 pb-[calc(env(safe-area-inset-bottom)+2rem)] animate-slide-up border-t border-black/[0.06]">
-                    <div className="w-10 h-1 bg-black/15 rounded-full mx-auto mb-6"></div>
+                    <div className="w-10 h-1 bg-black/15 rounded-full mx-auto mb-4"></div>
                     
-                    <h3 className="text-lg font-semibold mb-5 text-[#1d1d1f]">Chuyển tiền nội bộ</h3>
+                    <div className="flex items-center justify-between mb-5">
+                      <h3 className="text-lg font-semibold text-[#1d1d1f]">Chuyển tiền nội bộ</h3>
+                      <button
+                        type="button"
+                        onClick={() => setShowTransfer(false)}
+                        aria-label="Đóng chuyển tiền nội bộ"
+                        className="w-9 h-9 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] transition-colors"
+                      >
+                        <span className="material-symbols-rounded text-lg">close</span>
+                      </button>
+                    </div>
                     
                     <div className="space-y-4">
                         <div className="grid grid-cols-2 gap-3 bg-[#f5f5f7] p-3.5 rounded-2xl border border-black/[0.04]">
-                            <div>
+                            <div className="min-w-0">
                                 <label className="text-[11px] text-[#6e6e73] font-semibold uppercase mb-1 block">Từ ví</label>
                                 <select 
                                     value={transferFrom} 
-                                    onChange={(e) => setTransferFrom(e.target.value as AccountType)}
+                                    onChange={(e) => {
+                                      const nextFrom = e.target.value as AccountType;
+                                      setTransferFrom(nextFrom);
+                                      if (nextFrom === transferTo) {
+                                        const fallbackTo = transferCandidates.find(a => a.id !== nextFrom)?.id;
+                                        if (fallbackTo) setTransferTo(fallbackTo as AccountType);
+                                      }
+                                    }}
                                     className="w-full bg-transparent font-semibold text-base text-[#1d1d1f] outline-none"
                                 >
-                                    {accounts.filter(a => a.id !== AccountType.TET_SAVING).map(acc => (
+                                    {transferCandidates.map(acc => (
                                         <option key={acc.id} value={acc.id}>{acc.name}</option>
                                     ))}
                                 </select>
+                                {fromAccObj && (
+                                  <p className="text-[11px] text-[#6e6e73] tabular-nums truncate mt-0.5">
+                                    Số dư: {formatCurrency(fromAccObj.balance)}
+                                  </p>
+                                )}
                             </div>
-                            <div className="text-right">
+                            <div className="text-right min-w-0">
                                 <label className="text-[11px] text-[#6e6e73] font-semibold uppercase mb-1 block">Đến ví</label>
                                 <select 
                                     value={transferTo} 
                                     onChange={(e) => setTransferTo(e.target.value as AccountType)}
                                     className="w-full bg-transparent font-semibold text-base text-[#0071e3] outline-none text-right"
                                 >
-                                    {accounts.filter(a => a.id !== AccountType.TET_SAVING).map(acc => (
+                                    {transferCandidates.map(acc => (
                                         <option key={acc.id} value={acc.id} disabled={acc.id === transferFrom}>{acc.name}</option>
                                     ))}
                                 </select>
+                                {toAccObj && (
+                                  <p className="text-[11px] text-[#6e6e73] tabular-nums truncate mt-0.5">
+                                    Số dư: {formatCurrency(toAccObj.balance)}
+                                  </p>
+                                )}
                             </div>
                         </div>
 
@@ -2860,38 +2999,40 @@ export default function App() {
                                 value={transferAmount}
                                 onChange={(e) => setTransferAmount(formatNumberInput(e.target.value))}
                                 placeholder="0"
-                                className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-4 py-3.5 text-2xl font-semibold text-[#1d1d1f] outline-none focus:border-[#1d1d1f]"
+                                className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-4 py-3.5 text-2xl font-semibold text-[#1d1d1f] outline-none focus:border-[#1d1d1f] tabular-nums"
                             />
-                            {/* Suggestions in Transfer */}
+                            {/* Compact Suggestions in Transfer */}
                             <div className="flex items-center justify-center gap-1.5 overflow-x-auto no-scrollbar py-1 px-1 mt-2.5 flex-wrap">
                               {getAmountSuggestions(transferAmount).map((sugg) => (
                                 <button
                                   key={sugg}
                                   type="button"
                                   onClick={() => setTransferAmount(formatNumberInput(sugg.toString()))}
-                                  className={`px-3 py-1 rounded-full text-xs font-semibold transition-all active:scale-95 border ${
+                                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-all active:scale-95 border tabular-nums ${
                                     parseSmartAmount(transferAmount) === sugg
-                                      ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-sm'
-                                      : 'bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#1d1d1f] border-black/[0.04]'
+                                      ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-xs'
+                                      : 'bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#48484a] border-black/[0.04]'
                                   }`}
                                 >
-                                  {formatCurrency(sugg)}
+                                  {formatCompactSuggestion(sugg)}
                                 </button>
                               ))}
                             </div>
                         </div>
 
                         <button 
+                            type="button"
                             onClick={handleTransfer}
-                            disabled={!transferAmount || transferFrom === transferTo}
+                            disabled={!transferAmount || transferFrom === transferTo || isSubmittingTx}
                             className="w-full py-3.5 bg-[#1d1d1f] hover:bg-black text-white font-medium rounded-full text-sm active:scale-[0.98] transition-all disabled:opacity-40"
                         >
-                            Xác nhận chuyển
+                            {isSubmittingTx ? 'Đang chuyển...' : 'Xác nhận chuyển'}
                         </button>
                     </div>
                 </div>
-            </div>
-        )}
+              </div>
+            );
+        })()}
 
         {/* QR Scanner & Transfer Modal */}
         <QRScannerModal
@@ -3000,265 +3141,357 @@ export default function App() {
               setActiveTab('history');
             }}
             onEditTransaction={(tx) => {
+              if (tx.type === TransactionType.SETTLEMENT) {
+                setInspectingWalletId(null);
+                handleViewBill(tx);
+                return;
+              }
+              if (isLockedBySettlement(tx)) {
+                showToast('Giao dịch đã quyết toán — hãy xoá Hoá đơn thanh toán trước nếu cần sửa.', 'error');
+                return;
+              }
               setInspectingWalletId(null);
               handleEditTransaction(tx);
             }}
         />
 
-        {/* Quick Add Transaction Bottom Sheet */}
-        {showQuickAddSheet && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center">
-            <div
-              className="absolute inset-0 bg-black/40 backdrop-blur-sm transition-opacity"
-              onClick={() => setShowQuickAddSheet(false)}
-            />
-            <div className="bg-white w-full max-w-md max-h-[92vh] overflow-y-auto rounded-t-[32px] p-5 sm:p-6 shadow-2xl relative z-10 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] animate-slide-up border-t border-black/[0.06]">
-              <div className="w-10 h-1 bg-black/15 rounded-full mx-auto mb-4" />
+        {/* Quick Add Transaction Bottom Sheet (Apple Cash Style with Refined Live Split Readout) */}
+        {showQuickAddSheet && (() => {
+          const parsedQaAmount = parseSmartAmount(qaAmount);
+          const selectedQaWallet = accounts.find((a) => a.id === qaAccount);
+          const halfAmount = parsedQaAmount / 2;
 
-              {/* Header: Title + Date Pill + Close */}
-              <div className="flex items-center justify-between gap-2 mb-4">
-                <h3 className="text-base font-semibold tracking-tight text-[#1d1d1f]">
-                  Ghi chép giao dịch
-                </h3>
-                <div className="flex items-center gap-2">
-                  <div className="inline-flex items-center gap-1.5 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] border border-black/[0.05] px-3 h-[34px] shrink-0 transition-colors">
-                    <span className="material-symbols-rounded text-sm text-[#0071e3] pointer-events-none">
-                      calendar_today
-                    </span>
-                    <DatePicker
-                      selected={qaDate}
-                      onChange={(date: Date | null) => date && setQaDate(date)}
-                      dateFormat="dd/MM/yyyy"
-                      locale={vi}
-                      formatWeekDay={formatShortWeekday}
-                      popperPlacement="bottom-end"
-                      wrapperClassName="!w-[78px] !inline-block"
-                      customInput={
-                        <DatePickerTriggerButton
-                          className="w-[78px] text-xs font-semibold text-[#1d1d1f] outline-none bg-transparent cursor-pointer tabular-nums text-center"
-                        />
-                      }
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowQuickAddSheet(false)}
-                    aria-label="Đóng ghi chép giao dịch"
-                    className="w-9 h-9 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] transition-colors"
-                  >
-                    <span className="material-symbols-rounded text-lg">close</span>
-                  </button>
-                </div>
-              </div>
+          let leftLabel = '';
+          let leftValue = '';
+          let rightLabel = '';
+          let rightValue = '';
+          let rightTone = 'text-[#1d1d1f]';
 
-              {/* Segmented Control: Chi tiêu | Thu nhập */}
-              <div className="flex bg-[#f5f5f7] p-1 rounded-full mb-4">
-                <button
-                  type="button"
-                  onClick={() => setQaType(TransactionType.EXPENSE)}
-                  className={`flex-1 py-2 rounded-full text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
-                    qaType === TransactionType.EXPENSE
-                      ? 'text-[#1d1d1f] bg-white shadow-sm'
-                      : 'text-[#6e6e73]'
-                  }`}
-                >
-                  <span className="material-symbols-rounded text-sm">arrow_upward</span>
-                  Chi tiêu
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setQaType(TransactionType.INCOME)}
-                  className={`flex-1 py-2 rounded-full text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
-                    qaType === TransactionType.INCOME
-                      ? 'text-[#1d7a34] bg-white shadow-sm'
-                      : 'text-[#6e6e73]'
-                  }`}
-                >
-                  <span className="material-symbols-rounded text-sm">arrow_downward</span>
-                  Thu nhập
-                </button>
-              </div>
+          if (parsedQaAmount > 0) {
+            if (qaType === TransactionType.INCOME) {
+              leftLabel = 'Vào ví';
+              leftValue = selectedQaWallet?.name || 'Ví';
+              rightLabel = 'Nhận';
+              rightValue = `+${formatCurrency(parsedQaAmount)}`;
+              rightTone = 'text-[#1d7a34]';
+            } else if (qaSplit === SplitType.SHARED) {
+              leftLabel = 'Bạn';
+              leftValue = formatCurrency(halfAmount);
+              rightLabel = MEO_NAME;
+              rightValue = `+${formatCurrency(halfAmount)}`;
+              rightTone = 'text-[#0071e3]';
+            } else if (qaSplit === SplitType.MEO_ONLY) {
+              leftLabel = 'Tạm ứng';
+              leftValue = '100%';
+              rightLabel = MEO_NAME;
+              rightValue = `+${formatCurrency(parsedQaAmount)}`;
+              rightTone = 'text-[#1d1d1f]';
+            } else if (qaSplit === SplitType.MEO_PAID) {
+              leftLabel = 'Mèo trả';
+              leftValue = 'Trực tiếp';
+              rightLabel = 'Sổ nợ';
+              rightValue = `-${formatCurrency(parsedQaAmount)}`;
+              rightTone = 'text-[#1d7a34]';
+            } else {
+              leftLabel = 'Cá nhân';
+              leftValue = formatCurrency(parsedQaAmount);
+              rightLabel = MEO_NAME;
+              rightValue = '0 ₫';
+              rightTone = 'text-[#6e6e73]';
+            }
+          }
 
-              {/* Hero Amount Input */}
-              <div className="mb-2 text-center py-1">
-                <div className="inline-flex items-baseline justify-center">
-                  <div className="inline-grid items-center justify-items-center">
-                    <span
-                      aria-hidden="true"
-                      className="col-start-1 row-start-1 invisible whitespace-pre text-[44px] sm:text-[48px] leading-none font-bold tracking-tight tabular-nums px-0.5 max-w-[280px] overflow-hidden"
+          return (
+            <div className="fixed inset-0 z-50 flex items-end justify-center">
+              <div
+                className="absolute inset-0 bg-black/40 backdrop-blur-sm transition-opacity"
+                onClick={() => setShowQuickAddSheet(false)}
+              />
+              <div className="bg-white w-full max-w-md max-h-[92vh] overflow-y-auto rounded-t-[32px] p-5 sm:p-6 shadow-2xl relative z-10 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] animate-slide-up border-t border-black/[0.06]">
+                <div className="w-10 h-1 bg-black/15 rounded-full mx-auto mb-3.5" />
+
+                {/* Header: Title + Non-zoom Date Trigger + Close */}
+                <div className="flex items-center justify-between gap-2 mb-3.5">
+                  <h3 className="text-base font-semibold tracking-tight text-[#1d1d1f]">
+                    Ghi giao dịch
+                  </h3>
+                  <div className="flex items-center gap-2">
+                    <div className="inline-flex items-center gap-1.5 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] border border-black/[0.05] px-3 h-[34px] shrink-0 transition-colors">
+                      <span className="material-symbols-rounded text-sm text-[#0071e3] pointer-events-none">
+                        calendar_today
+                      </span>
+                      <DatePicker
+                        selected={qaDate}
+                        onChange={(date: Date | null) => date && setQaDate(date)}
+                        dateFormat="dd/MM/yyyy"
+                        locale={vi}
+                        formatWeekDay={formatShortWeekday}
+                        popperPlacement="bottom-end"
+                        wrapperClassName="!w-[78px] !inline-block"
+                        customInput={
+                          <DatePickerTriggerButton
+                            className="w-[78px] text-xs font-semibold text-[#1d1d1f] outline-none bg-transparent cursor-pointer tabular-nums text-center"
+                          />
+                        }
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickAddSheet(false)}
+                      aria-label="Đóng ghi chép giao dịch"
+                      className="w-9 h-9 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] transition-colors"
                     >
-                      {qaAmount || '0'}
-                    </span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      size={1}
-                      value={qaAmount}
-                      onChange={(e) => setQaAmount(formatNumberInput(e.target.value))}
-                      placeholder="0"
-                      className={`col-start-1 row-start-1 w-full min-w-0 max-w-[280px] text-[44px] sm:text-[48px] leading-none font-bold tracking-tight text-center outline-none bg-transparent placeholder-black/15 tabular-nums ${
-                        qaType === TransactionType.INCOME ? 'text-[#1d7a34]' : 'text-[#1d1d1f]'
-                      }`}
-                    />
+                      <span className="material-symbols-rounded text-lg">close</span>
+                    </button>
                   </div>
-                  <span className="text-lg font-semibold text-[#6e6e73] ml-1.5">₫</span>
                 </div>
-                {qaAmount && (
-                  <p className="text-xs font-medium text-[#6e6e73] mt-1.5 tabular-nums">
-                    {formatCurrency(parseSmartAmount(qaAmount))}
-                  </p>
-                )}
-              </div>
 
-              {/* Compact Smart Amount Suggestions */}
-              <div className="flex items-center justify-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-0.5 flex-wrap mb-4">
-                {getAmountSuggestions(qaAmount).map((sugg) => (
+                {/* Segmented Control: Chi tiêu | Thu nhập */}
+                <div className="flex bg-[#f5f5f7] p-1 rounded-full mb-3.5">
                   <button
-                    key={sugg}
                     type="button"
-                    onClick={() => setQaAmount(formatNumberInput(sugg.toString()))}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-all active:scale-95 border tabular-nums ${
-                      parseSmartAmount(qaAmount) === sugg
-                        ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-xs'
-                        : 'bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#48484a] border-black/[0.04]'
+                    onClick={() => setQaType(TransactionType.EXPENSE)}
+                    className={`flex-1 py-2 rounded-full text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+                      qaType === TransactionType.EXPENSE
+                        ? 'text-[#1d1d1f] bg-white shadow-sm'
+                        : 'text-[#6e6e73]'
                     }`}
                   >
-                    {formatCompactSuggestion(sugg)}
+                    <span className="material-symbols-rounded text-sm">arrow_upward</span>
+                    Chi tiêu
                   </button>
-                ))}
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => setQaType(TransactionType.INCOME)}
+                    className={`flex-1 py-2 rounded-full text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+                      qaType === TransactionType.INCOME
+                        ? 'text-[#1d7a34] bg-white shadow-sm'
+                        : 'text-[#6e6e73]'
+                    }`}
+                  >
+                    <span className="material-symbols-rounded text-sm">arrow_downward</span>
+                    Thu nhập
+                  </button>
+                </div>
 
-              {/* Description + Suggestions */}
-              <div className="space-y-3 mb-5">
-                <div className="space-y-2">
-                  <div className="bg-[#f5f5f7] rounded-2xl px-3.5 py-2.5 flex items-center gap-2 border border-black/[0.03] focus-within:border-[#0071e3]/40 focus-within:bg-white transition-colors">
-                    <span className="material-symbols-rounded text-[#6e6e73] text-base shrink-0">
-                      edit_note
-                    </span>
-                    <input
-                      type="text"
-                      value={qaDesc}
-                      onChange={(e) => setQaDesc(e.target.value)}
-                      placeholder={
-                        qaType === TransactionType.INCOME
-                          ? 'Nguồn thu nhập (Lương, thưởng...)'
-                          : 'Nội dung chi tiêu (Cà phê, đi chợ...)'
-                      }
-                      className="w-full text-base placeholder:text-sm font-medium text-[#1d1d1f] placeholder-[#6e6e73]/70 outline-none bg-transparent py-0.5"
-                    />
-                    {qaDesc && (
-                      <button
-                        type="button"
-                        onClick={() => setQaDesc('')}
-                        aria-label="Xoá nội dung"
-                        className="w-7 h-7 rounded-full bg-black/[0.06] hover:bg-black/10 active:scale-90 flex items-center justify-center text-[#6e6e73] shrink-0 transition-all"
+                {/* Apple Cash Hero Amount + Sleek Hairline Split Readout */}
+                <div className="text-center py-1 mb-3">
+                  <div className="inline-flex items-baseline justify-center">
+                    <div className="inline-grid items-center justify-items-center">
+                      <span
+                        aria-hidden="true"
+                        className="col-start-1 row-start-1 invisible whitespace-pre text-[44px] sm:text-[48px] leading-none font-bold tracking-tight tabular-nums px-0.5 max-w-[280px] overflow-hidden"
                       >
-                        <span className="material-symbols-rounded text-sm">close</span>
-                      </button>
-                    )}
+                        {qaAmount || '0'}
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        size={1}
+                        value={qaAmount}
+                        onChange={(e) => setQaAmount(formatNumberInput(e.target.value))}
+                        placeholder="0"
+                        className={`col-start-1 row-start-1 w-0 min-w-full max-w-[280px] text-[44px] sm:text-[48px] leading-none font-bold tracking-tight text-center outline-none bg-transparent placeholder-black/15 tabular-nums ${
+                          qaType === TransactionType.INCOME ? 'text-[#1d7a34]' : 'text-[#1d1d1f]'
+                        }`}
+                      />
+                    </div>
+                    <span className="text-lg font-semibold text-[#6e6e73] ml-1.5">₫</span>
                   </div>
 
-                  {visibleDescriptionSuggestions.length > 0 && (
-                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-0.5">
-                      {visibleDescriptionSuggestions.map((label) => {
-                        const isSelected = qaDesc.trim().toLowerCase() === label.toLowerCase();
-                        return (
-                          <button
-                            key={label}
-                            type="button"
-                            onClick={() => setQaDesc(label)}
-                            className={`whitespace-nowrap shrink-0 min-h-[34px] px-3 py-1 rounded-full text-xs font-medium transition-all active:scale-95 border ${
-                              isSelected
-                                ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-xs'
-                                : 'bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#1d1d1f] border-black/[0.05]'
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
+                  {parsedQaAmount > 0 && (
+                    <div className="mt-2.5 flex justify-center">
+                      <div className="inline-flex items-center gap-3 px-3.5 py-1.5 rounded-full bg-[#f5f5f7] border border-black/[0.04] text-[11.5px] tabular-nums">
+                        <span className="text-[#6e6e73] font-medium">
+                          {leftLabel}{' '}
+                          <strong className="font-semibold text-[#1d1d1f]">{leftValue}</strong>
+                        </span>
+                        <span className="w-px h-3 bg-black/10" aria-hidden="true" />
+                        <span className="text-[#6e6e73] font-medium">
+                          {rightLabel}{' '}
+                          <strong className={`font-semibold ${rightTone}`}>{rightValue}</strong>
+                        </span>
+                      </div>
                     </div>
                   )}
                 </div>
 
-                {/* Wallet Selection */}
-                <div>
-                  <p className="text-xs font-medium text-[#6e6e73] mb-1.5 px-1">Ví thanh toán</p>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[AccountType.MB, AccountType.TCB, AccountType.CASH].map((type) => {
-                      const acc = accounts.find((a) => a.id === type);
-                      if (!acc) return null;
-                      const isSelected = qaAccount === acc.id;
-                      return (
-                        <button
-                          key={acc.id}
-                          type="button"
-                          onClick={() => setQaAccount(acc.id as AccountType)}
-                          className={`min-h-[42px] py-2 px-2.5 rounded-xl text-xs font-medium transition-all active:scale-[0.98] border text-center truncate ${
-                            isSelected
-                              ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-sm'
-                              : 'bg-[#f5f5f7] text-[#1d1d1f] border-transparent hover:border-black/10'
-                          }`}
-                        >
-                          {acc.name}
-                        </button>
-                      );
-                    })}
-                  </div>
+                {/* Compact Smart Amount Suggestions */}
+                <div className="flex items-center justify-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-0.5 flex-wrap mb-4">
+                  {getAmountSuggestions(qaAmount).map((sugg) => (
+                    <button
+                      key={sugg}
+                      type="button"
+                      onClick={() => setQaAmount(formatNumberInput(sugg.toString()))}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-all active:scale-95 border tabular-nums ${
+                        parsedQaAmount === sugg
+                          ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-xs'
+                          : 'bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#48484a] border-black/[0.04]'
+                      }`}
+                    >
+                      {formatCompactSuggestion(sugg)}
+                    </button>
+                  ))}
                 </div>
 
-                {/* Split Options - Only for Expense */}
-                {qaType === TransactionType.EXPENSE && (
+                {/* Description + Smart Suggestions */}
+                <div className="space-y-3.5 mb-5">
+                  <div className="space-y-2">
+                    <div className="bg-[#f5f5f7] rounded-2xl px-3.5 py-2.5 flex items-center gap-2 border border-black/[0.03] focus-within:border-[#0071e3]/40 focus-within:bg-white transition-colors">
+                      <span className="material-symbols-rounded text-[#6e6e73] text-base shrink-0">
+                        edit_note
+                      </span>
+                      <input
+                        type="text"
+                        value={qaDesc}
+                        onChange={(e) => setQaDesc(e.target.value)}
+                        placeholder={
+                          qaType === TransactionType.INCOME
+                            ? 'Nguồn thu nhập (Lương, thưởng...)'
+                            : 'Nội dung chi tiêu (Cà phê, đi chợ...)'
+                        }
+                        className="w-full text-base placeholder:text-sm font-medium text-[#1d1d1f] placeholder-[#6e6e73]/70 outline-none bg-transparent py-0.5"
+                      />
+                      {qaDesc && (
+                        <button
+                          type="button"
+                          onClick={() => setQaDesc('')}
+                          aria-label="Xoá nội dung"
+                          className="w-7 h-7 rounded-full bg-black/[0.06] hover:bg-black/10 active:scale-90 flex items-center justify-center text-[#6e6e73] shrink-0 transition-all"
+                        >
+                          <span className="material-symbols-rounded text-sm">close</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {visibleDescriptionSuggestions.length > 0 && (
+                      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 px-0.5">
+                        {visibleDescriptionSuggestions.map((label) => {
+                          const isSelected = qaDesc.trim().toLowerCase() === label.toLowerCase();
+                          return (
+                            <button
+                              key={label}
+                              type="button"
+                              onClick={() => setQaDesc(label)}
+                              className={`whitespace-nowrap shrink-0 min-h-[34px] px-3 py-1 rounded-full text-xs font-medium transition-all active:scale-95 border ${
+                                isSelected
+                                  ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-xs'
+                                  : 'bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#1d1d1f] border-black/[0.05]'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Synchronized Metallic Wallet Selection */}
                   <div>
-                    <p className="text-xs font-medium text-[#6e6e73] mb-1.5 px-1">
-                      Phân bổ chi phí
-                    </p>
-                    <div className="grid grid-cols-2 gap-2">
-                      {SPLIT_OPTIONS.map((opt) => {
-                        const isSelected = qaSplit === opt.id;
+                    <p className="text-xs font-medium text-[#6e6e73] mb-1.5 px-1">Ví thanh toán</p>
+                    <div className="grid grid-cols-[1fr_1.25fr_1fr] gap-2">
+                      {[AccountType.MB, AccountType.TCB, AccountType.CASH].map((type) => {
+                        const acc = accounts.find((a) => a.id === type);
+                        if (!acc) return null;
+                        const isSelected = qaAccount === acc.id;
+                        const walletTheme = getWalletVisualTheme(acc.id);
                         return (
                           <button
-                            key={opt.id}
+                            key={acc.id}
                             type="button"
-                            onClick={() => setQaSplit(opt.id as SplitType)}
-                            className={`min-h-[42px] px-2.5 py-2 rounded-xl text-xs font-medium border text-left flex items-center gap-2 transition-all active:scale-[0.98] ${
+                            onClick={() => setQaAccount(acc.id as AccountType)}
+                            className={`min-h-[44px] py-2 px-2 rounded-2xl text-xs font-semibold transition-all active:scale-[0.97] border flex items-center justify-center gap-1.5 whitespace-nowrap ${
                               isSelected
-                                ? 'bg-[#0071e3]/10 border-[#0071e3] text-[#0071e3] font-semibold'
-                                : 'bg-[#f5f5f7] border-transparent text-[#1d1d1f] hover:border-black/10'
+                                ? `${walletTheme.metallicBgClass} text-white border-white/25 shadow-sm`
+                                : 'bg-[#f5f5f7] text-[#1d1d1f] border-black/[0.04] hover:border-black/10'
                             }`}
                           >
-                            <span className="material-symbols-rounded text-sm shrink-0">
-                              {opt.icon}
-                            </span>
-                            <span className="truncate">{opt.label}</span>
+                            <span
+                              className={`w-2 h-2 rounded-full shrink-0 ${isSelected ? 'bg-white/90' : ''}`}
+                              style={!isSelected ? { backgroundColor: walletTheme.accentHex } : undefined}
+                            />
+                            <span>{acc.name}</span>
                           </button>
                         );
                       })}
                     </div>
                   </div>
-                )}
-              </div>
 
-              <button
-                type="button"
-                onClick={handleQuickAdd}
-                disabled={!qaAmount || !qaDesc}
-                className={`w-full min-h-[48px] py-3 rounded-full font-semibold text-sm text-white shadow-sm active:scale-[0.98] transition-all flex items-center justify-center gap-2 ${
-                  !qaAmount || !qaDesc
-                    ? 'bg-black/20 text-white/50 cursor-not-allowed'
-                    : 'bg-[#1d1d1f] hover:bg-black text-white'
-                }`}
-              >
-                <span className="material-symbols-rounded text-base">check</span>
-                {qaType === TransactionType.INCOME
-                  ? 'Lưu thu nhập'
-                  : qaSplit === SplitType.MEO_PAID
-                  ? 'Xác nhận Mèo trả'
-                  : 'Lưu chi tiêu'}
-              </button>
+                  {/* Split Options - Only for Expense */}
+                  {qaType === TransactionType.EXPENSE && (
+                    <div>
+                      <p className="text-xs font-medium text-[#6e6e73] mb-1.5 px-1">
+                        Phân bổ chi phí
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {SPLIT_OPTIONS.map((opt) => {
+                          const isSelected = qaSplit === opt.id;
+                          const subHint =
+                            opt.id === SplitType.SHARED
+                              ? 'Mèo chịu 50%'
+                              : opt.id === SplitType.MEO_ONLY
+                              ? 'Mèo chịu 100%'
+                              : opt.id === SplitType.MEO_PAID
+                              ? 'Trừ sổ nợ'
+                              : 'Không chia';
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setQaSplit(opt.id as SplitType)}
+                              className={`min-h-[48px] px-3 py-2 rounded-2xl border text-left flex items-center gap-2.5 transition-all active:scale-[0.98] ${
+                                isSelected
+                                  ? 'bg-[#0071e3]/10 border-[#0071e3] text-[#0071e3]'
+                                  : 'bg-[#f5f5f7] border-transparent text-[#1d1d1f] hover:border-black/10'
+                              }`}
+                            >
+                              <span className="material-symbols-rounded text-base shrink-0">
+                                {opt.icon}
+                              </span>
+                              <div className="min-w-0">
+                                <p className={`text-xs truncate ${isSelected ? 'font-semibold' : 'font-medium'}`}>
+                                  {opt.label}
+                                </p>
+                                <p className={`text-[10px] truncate ${isSelected ? 'text-[#0071e3]/80' : 'text-[#6e6e73]'}`}>
+                                  {subHint}
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleQuickAdd}
+                  disabled={!qaAmount || !qaDesc.trim() || isSubmittingTx}
+                  className={`w-full min-h-[50px] py-3 rounded-full font-semibold text-sm text-white shadow-sm active:scale-[0.98] transition-all flex items-center justify-center gap-2 ${
+                    !qaAmount || !qaDesc.trim() || isSubmittingTx
+                      ? 'bg-black/20 text-white/50 cursor-not-allowed'
+                      : 'bg-[#1d1d1f] hover:bg-black text-white'
+                  }`}
+                >
+                  <span className="material-symbols-rounded text-base">check</span>
+                  <span>
+                    {isSubmittingTx
+                      ? 'Đang lưu...'
+                      : `${
+                          qaType === TransactionType.INCOME
+                            ? 'Lưu thu nhập'
+                            : qaSplit === SplitType.MEO_PAID
+                            ? 'Xác nhận Mèo trả'
+                            : 'Lưu chi tiêu'
+                        }${parsedQaAmount > 0 ? ` · ${formatCurrency(parsedQaAmount)}` : ''}`}
+                  </span>
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Unified Utilities Action Sheet (··· Menu) */}
         {showUtilitiesMenu && (
@@ -3384,10 +3617,12 @@ export default function App() {
                             Hủy
                         </button>
                         <button 
+                            type="button"
                             onClick={confirmDelete}
-                            className="flex-1 py-2.5 bg-[#ff3b30] text-white font-medium rounded-full text-xs shadow-sm"
+                            disabled={isSubmittingTx}
+                            className="flex-1 py-2.5 bg-[#ff3b30] text-white font-medium rounded-full text-xs shadow-sm disabled:opacity-50"
                         >
-                            Xoá ngay
+                            {isSubmittingTx ? 'Đang xoá...' : 'Xoá ngay'}
                         </button>
                     </div>
                 </div>
@@ -3399,8 +3634,18 @@ export default function App() {
             <div className="fixed inset-0 z-50 flex items-end justify-center">
                 <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setEditingTx(null)}></div>
                 <div className="bg-white w-full max-w-md max-h-[90vh] overflow-y-auto rounded-t-[32px] p-6 shadow-2xl relative z-10 pb-[calc(env(safe-area-inset-bottom)+2rem)] animate-slide-up border-t border-black/[0.06]">
-                    <div className="w-10 h-1 bg-black/15 rounded-full mx-auto mb-5"></div>
-                    <h3 className="text-base font-semibold mb-4 text-[#1d1d1f]">Chỉnh sửa giao dịch</h3>
+                    <div className="w-10 h-1 bg-black/15 rounded-full mx-auto mb-4"></div>
+                    <div className="flex items-center justify-between mb-4">
+                      <h3 className="text-base font-semibold text-[#1d1d1f]">Chỉnh sửa giao dịch</h3>
+                      <button
+                        type="button"
+                        onClick={() => setEditingTx(null)}
+                        aria-label="Đóng chỉnh sửa giao dịch"
+                        className="w-9 h-9 rounded-full bg-[#f5f5f7] hover:bg-[#e8e8ed] flex items-center justify-center text-[#6e6e73] hover:text-[#1d1d1f] transition-colors"
+                      >
+                        <span className="material-symbols-rounded text-lg">close</span>
+                      </button>
+                    </div>
                     
                     <div className="space-y-4">
                         <div>
@@ -3413,7 +3658,7 @@ export default function App() {
                                 disabled={editingTx.type === TransactionType.TRANSFER}
                                 className="w-full bg-[#f5f5f7] border border-black/[0.06] rounded-2xl px-4 py-3 text-xl font-semibold text-[#1d1d1f] outline-none tabular-nums disabled:opacity-60"
                             />
-                            {/* Suggestions in Edit */}
+                            {/* Compact Suggestions in Edit */}
                             {editingTx.type !== TransactionType.TRANSFER && (
                               <div className="flex items-center justify-center gap-1.5 overflow-x-auto no-scrollbar py-1 px-1 mt-2 flex-wrap">
                                 {getAmountSuggestions(editAmount).map((sugg) => (
@@ -3421,13 +3666,13 @@ export default function App() {
                                     key={sugg}
                                     type="button"
                                     onClick={() => setEditAmount(formatNumberInput(sugg.toString()))}
-                                    className={`px-3 py-1 rounded-full text-xs font-semibold transition-all active:scale-95 border ${
+                                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-all active:scale-95 border tabular-nums ${
                                       parseSmartAmount(editAmount) === sugg
-                                        ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-sm'
-                                        : 'bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#1d1d1f] border-black/[0.04]'
+                                        ? 'bg-[#1d1d1f] text-white border-[#1d1d1f] shadow-xs'
+                                        : 'bg-[#f5f5f7] hover:bg-[#e8e8ed] text-[#48484a] border-black/[0.04]'
                                     }`}
                                   >
-                                    {formatCurrency(sugg)}
+                                    {formatCompactSuggestion(sugg)}
                                   </button>
                                 ))}
                               </div>
@@ -3529,9 +3774,10 @@ export default function App() {
                             <button 
                                 type="button"
                                 onClick={confirmEdit}
-                                className="flex-1 py-3 bg-[#1d1d1f] text-white font-medium rounded-full text-xs shadow-sm"
+                                disabled={isSubmittingTx}
+                                className="flex-1 py-3 bg-[#1d1d1f] text-white font-medium rounded-full text-xs shadow-sm disabled:opacity-50"
                             >
-                                Lưu thay đổi
+                                {isSubmittingTx ? 'Đang lưu...' : 'Lưu thay đổi'}
                             </button>
                         </div>
                     </div>

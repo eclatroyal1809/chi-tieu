@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
-import { Transaction, TransactionType } from '../types';
+import { SplitType, Transaction, TransactionType } from '../types';
 
 interface MonthlyStatsProps {
   transactions: Transaction[];
@@ -24,6 +24,7 @@ export const MonthlyStats: React.FC<MonthlyStatsProps> = ({ transactions }) => {
 
     transactions.forEach(t => {
       const date = new Date(t.date);
+      if (Number.isNaN(date.getTime())) return;
       if (date.getMonth() === currentMonth && date.getFullYear() === currentYear) {
         if (t.type === TransactionType.TRANSFER || t.type === TransactionType.SETTLEMENT) return;
 
@@ -34,7 +35,7 @@ export const MonthlyStats: React.FC<MonthlyStatsProps> = ({ transactions }) => {
           if (t.type === TransactionType.INCOME) {
             entry.income += t.amount;
             income += t.amount;
-          } else if (t.type === TransactionType.EXPENSE) {
+          } else if (t.type === TransactionType.EXPENSE && t.splitType !== SplitType.MEO_PAID) {
             entry.expense += t.amount;
             expense += t.amount;
           }

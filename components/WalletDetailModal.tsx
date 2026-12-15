@@ -378,9 +378,19 @@ export const WalletDetailModal: React.FC<WalletDetailModalProps> = ({
                           </span>
                         </div>
                         <div className="min-w-0">
-                          <p className="text-[13px] font-medium text-[#1d1d1f] truncate">
-                            {tx.description}
-                          </p>
+                          <div className="flex items-center gap-1">
+                            <p className="text-[13px] font-medium text-[#1d1d1f] truncate">
+                              {tx.description}
+                            </p>
+                            {tx.isSettled && tx.type !== TransactionType.SETTLEMENT && tx.settlementId && (
+                              <span
+                                className="material-symbols-rounded text-xs text-[#0071e3] shrink-0"
+                                title="Đã quyết toán"
+                              >
+                                verified
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[11px] text-[#6e6e73] font-medium truncate">
                             {dateLabel} · {splitLabel}
                           </p>
